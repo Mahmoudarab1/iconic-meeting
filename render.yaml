@@ -1,0 +1,46 @@
+# =========================================================
+#  Render Blueprint — نشر بضغطة واحدة على Render
+#  الاستخدام: Render Dashboard → New → Blueprint → اختار الريبو
+#  (اختياري: لو مش عايز تستخدمه، اعمل Web Service عادي وحدد الإعدادات بنفسك)
+# =========================================================
+services:
+  - type: web
+    name: iconic-meetings
+    runtime: node
+    plan: starter                # Free مش بيركّب قرص دائم — لازم Starter
+    region: frankfurt
+    branch: main
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    disk:
+      name: iconic-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: 22.24.0
+      - key: NODE_ENV
+        value: production
+      - key: DB_PATH
+        value: /data/iconic.db
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: ORG_NAME
+        value: ICONIC SOLUTION
+      - key: TZ
+        value: Africa/Cairo
+      - key: SESSION_DAYS
+        value: "14"
+      - key: ADMIN_EMAIL
+        value: mahmoudarrrab10@gmail.com
+      # القيم دي Render هيسألك عليها وقت النشر (مش بتتكتب في الملف)
+      - key: SESSION_SECRET
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false

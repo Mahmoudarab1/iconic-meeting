@@ -1,0 +1,72 @@
+/* =========================================================
+   الاتصال بالسيرفر
+   كل الطلبات بترجع JSON، ولو حصل خطأ بنرمي Error فيه رسالة عربية
+   (الكوكي بتتبعت لوحدها لأنها نفس الموقع)
+   ========================================================= */
+
+// طلب واحد لأي مسار
+async function apiFetch(path, options) {
+  const opts = options || {};
+  const config = {
+    method: opts.method || 'GET',
+    credentials: 'same-origin',
+    headers: {}
+  };
+  if (opts.body !== undefined) {
+    config.headers['Content-Type'] = 'application/json';
+    config.body = JSON.stringify(opts.body);
+  }
+
+  const res = await fetch(path, config);
+  const text = await res.text();
+  let data = null;
+  if (text) {
+    try { data = JSON.parse(text); } catch (e) { data = null; }
+  }
+
+  if (!res.ok) {
+    const err = new Error((data && data.message) || 'حصل خطأ، جرّب تاني');
+    err.status = res.status;
+    err.code = data && data.code;   // pending / rejected / inactive
+    throw err;
+  }
+  return data;
+}
+
+// تحويل كائن الفلاتر لـ query string
+function qs(params) {
+  return Object.keys(params)
+    .filter(k => params[k] !== undefined && params[k] !== null && params[k] !== '')
+    .map(k => encodeURIComponent(k) + '=' + encodeURIComponent(params[k]))
+    .join('&');
+}
+
+const API = {
+  /* --- الدخول --- */
+  // الدخول نفسه بيحصل بتحويل الصفحة لـ /api/auth/google/start (مش طلب fetch)
+  logout: () => apiFetch('/api/auth/logout', { method: 'POST' }),
+  me: () => apiFetch('/api/auth/me'),
+
+  /* --- الاجتماعات --- */
+  meetings: () => apiFetch('/api/meetings'),
+  createMeeting: data => apiFetch('/api/meetings', { method: 'POST', body: data }),
+  accept: id => apiFetch('/api/meetings/' + id + '/accept', { method: 'POST' }),
+  reject: (id, reason) => apiFetch('/api/meetings/' + id + '/reject', { method: 'POST', body: reason }),
+  done: id => apiFetch('/api/meetings/' + id + '/done', { method: 'POST' }),
+  cancel: id => apiFetch('/api/meetings/' + id + '/cancel', { method: 'POST' }),
+  deleteMeeting: id => apiFetch('/api/meetings/' + id, { method: 'DELETE' }),
+
+  /* --- السجل والفريق --- */
+  log: filters => apiFetch('/api/log?' + qs(filters)),
+  exportUrl: filters => '/api/log/export.csv?' + qs(filters),
+  team: () => apiFetch('/api/team'),
+
+  /* --- المستخدمين (أدمن) --- */
+  users: () => apiFetch('/api/users'),
+  addRoster: (name, role) => apiFetch('/api/users', { method: 'POST', body: { name, role } }),
+  removeRoster: id => apiFetch('/api/users/' + id, { method: 'DELETE' }),
+  approveUser: (id, rosterId) => apiFetch('/api/users/' + id + '/approve', { method: 'POST', body: rosterId ? { rosterId } : {} }),
+  rejectUser: id => apiFetch('/api/users/' + id + '/reject', { method: 'POST' }),
+  releaseClaim: id => apiFetch('/api/users/' + id + '/release', { method: 'POST' }),
+  updateUser: (id, changes) => apiFetch('/api/users/' + id, { method: 'PATCH', body: changes })
+};

@@ -1,0 +1,40 @@
+/* =========================================================
+   الصلاحيات في مكان واحد
+   كل صلاحية ليها قائمة الأدوار المسموح لها.
+   لما النظام يكبر (CRM)، بتضيف سطر هنا ودور جديد،
+   ومش محتاج تلمس المسارات ولا الواجهة.
+   ========================================================= */
+
+const PERMISSIONS = {
+  // الميتنجات
+  'meeting:create':  ['telesales', 'admin'],   // تسجيل ميتنج جديد
+  'meeting:cancel':  ['telesales', 'admin'],   // إلغاء ميتنج (التيلي سيلز للي سجّله، الأدمن لأي واحد)
+  'meeting:decide':  ['sales', 'admin'],       // قبول أو رفض
+  'meeting:done':    ['sales', 'admin'],       // تعليمه «تم»
+  'meeting:delete':  ['admin'],                // حذف ميتنج (الأدمن بس، ومفيش حد تاني خالص)
+
+  // المستخدمين
+  'user:viewAll':    ['admin'],
+  'user:manage':     ['admin'],                // إضافة أسماء، تغيير دور، إيقاف
+  'user:approve':    ['admin'],                // الموافقة على طلبات الانضمام
+  'user:reject':     ['admin'],
+
+  // السجل والفريق
+  'log:viewAll':     ['sales', 'admin'],       // التيلي سيلز بيشوف ميتنجاته هو بس
+  'team:view':       ['telesales', 'sales', 'admin']
+};
+
+// هل المستخدم عنده الصلاحية دي؟
+function can(user, permission) {
+  if (!user) return false;
+  const allowed = PERMISSIONS[permission];
+  if (!allowed) return false;                  // صلاحية مش معروفة = ممنوعة
+  return allowed.includes(user.role);
+}
+
+// قائمة الصلاحيات بتاعة دور معيّن (مفيدة للواجهة بعدين)
+function permissionsOf(role) {
+  return Object.keys(PERMISSIONS).filter(p => PERMISSIONS[p].includes(role));
+}
+
+module.exports = { PERMISSIONS, can, permissionsOf };

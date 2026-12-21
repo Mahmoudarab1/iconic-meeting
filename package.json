@@ -1,0 +1,23 @@
+{
+  "name": "iconic-meetings",
+  "version": "2.0.0",
+  "private": true,
+  "description": "ICONIC — نظام ميتنجات فريق المبيعات (دخول بجوجل + موافقة المدير)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "seed": "node src/db/seed.js",
+    "promote": "node src/db/promote.js",
+    "start:prod": "NODE_ENV=production node server.js"
+  },
+  "engines": {
+    "node": "22.x"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.2.0",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2"
+  }
+}

@@ -1,0 +1,100 @@
+/* =========================================================
+   ICONIC — هيكل قاعدة البيانات (SQLite)
+   كل جدول مكتوب فوقه شرح بسيط، وكل عمود جنبه معناه
+   ========================================================= */
+
+-- المؤسسة: دلوقتي فيه مؤسسة واحدة بس (ICONIC)،
+-- بس الجدول موجود من الأول عشان الانتقال لشركات متعددة بعدين يبقى سهل
+CREATE TABLE IF NOT EXISTS organisations (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  name        TEXT    NOT NULL,
+  created_at  TEXT    NOT NULL
+);
+
+-- المستخدمين: الدخول بقى بحساب جوجل، فمفيش كلمة سر هنا
+-- status:
+--   invited  = اسم في قائمة الفريق المتوقع، لسه مسجّلش دخول
+--   pending  = سجّل دخول بجوجل ومستني موافقة المدير
+--   approved = مسموح له يدخل
+--   rejected = مرفوض
+CREATE TABLE IF NOT EXISTS users (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id       INTEGER NOT NULL DEFAULT 1 REFERENCES organisations(id),
+  name         TEXT    NOT NULL,                                  -- الاسم اللي بيظهر في النظام (من جوجل)
+  email        TEXT,                                              -- إيميل جوجل (فاضي للحسابات القديمة/التجريبية)
+  mobile       TEXT,                                              -- موبايل (اختياري، للحسابات القديمة)
+  role         TEXT    NOT NULL DEFAULT 'telesales'
+               CHECK (role IN ('telesales','sales','admin')),
+  status       TEXT    NOT NULL DEFAULT 'pending'
+               CHECK (status IN ('invited','pending','approved','rejected')),
+  is_active    INTEGER NOT NULL DEFAULT 1,                        -- 0 = موقوف (مش بيدخل)
+  google_sub   TEXT,                                              -- المعرّف الثابت بتاع حساب جوجل
+  is_roster    INTEGER NOT NULL DEFAULT 0,                        -- 1 = اسم في قائمة الفريق المتوقع
+  decided_by   INTEGER REFERENCES users(id),                      -- مين وافق أو رفض
+  decided_at   TEXT,                                              -- وقت القرار
+  created_at   TEXT    NOT NULL,
+  updated_at   TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_users_org    ON users(org_id);
+CREATE INDEX IF NOT EXISTS idx_users_status ON users(status);
+-- الإيميل لازم يكون فريد، بس الحسابات القديمة اللي من غير إيميل مسموح تتكرر (NULL)
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email      ON users(email) WHERE email IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;
+
+-- الميتنجات
+CREATE TABLE IF NOT EXISTS meetings (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id         INTEGER NOT NULL DEFAULT 1 REFERENCES organisations(id),
+  client_name    TEXT    NOT NULL,                                  -- اسم العميل
+  client_mobile  TEXT    NOT NULL,                                  -- موبايل العميل (أرقام بس)
+  company        TEXT    NOT NULL DEFAULT '',                       -- الشركة (اختياري)
+  meeting_date   TEXT    NOT NULL,                                  -- التاريخ YYYY-MM-DD
+  meeting_time   TEXT    NOT NULL,                                  -- الوقت HH:MM (24 ساعة)
+  note           TEXT    NOT NULL DEFAULT '',                       -- ملاحظة قصيرة
+  status         TEXT    NOT NULL DEFAULT 'new'
+                 CHECK (status IN ('new','accepted','rejected','done','cancelled')),
+  created_by     INTEGER NOT NULL REFERENCES users(id),             -- التيلي سيلز اللي سجّله
+  created_at     TEXT    NOT NULL,                                  -- وقت التسجيل (ISO)
+  decided_by     INTEGER REFERENCES users(id),                      -- آخر واحد خد قرار
+  decided_at     TEXT,                                              -- وقت القرار (ISO)
+  accepted_by    INTEGER REFERENCES users(id),                      -- اللي قبله (لو اتقبل)
+  accepted_at    TEXT,
+  reject_chip    TEXT    NOT NULL DEFAULT '',                       -- سبب الرفض الجاهز
+  reject_text    TEXT    NOT NULL DEFAULT '',                       -- تفاصيل الرفض
+  updated_at     TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_meetings_org_status ON meetings(org_id, status);
+CREATE INDEX IF NOT EXISTS idx_meetings_date       ON meetings(meeting_date);
+CREATE INDEX IF NOT EXISTS idx_meetings_created_by ON meetings(created_by);
+
+-- سجل التغييرات: كل تغيير في حالة أي ميتنج بيتسجل هنا (مفيش حاجة بتضيع)
+CREATE TABLE IF NOT EXISTS meeting_history (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  meeting_id   INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+  from_status  TEXT,                                                -- الحالة قبل التغيير (فاضي = أول إنشاء)
+  to_status    TEXT    NOT NULL,                                    -- الحالة بعد التغيير
+  action       TEXT    NOT NULL,                                    -- create / accept / reject / done / cancel
+  reason_chip  TEXT    NOT NULL DEFAULT '',
+  reason_text  TEXT    NOT NULL DEFAULT '',
+  actor_id     INTEGER REFERENCES users(id),                        -- مين عمل التغيير
+  actor_name   TEXT    NOT NULL DEFAULT '',
+  actor_role   TEXT    NOT NULL DEFAULT '',
+  created_at   TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_history_meeting ON meeting_history(meeting_id);
+
+-- الجلسات: التوكن اللي في الكوكي مربوط باليوزر هنا
+CREATE TABLE IF NOT EXISTS sessions (
+  token       TEXT PRIMARY KEY,                                     -- توكن عشوائي
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at  TEXT    NOT NULL,
+  expires_at  TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+-- إعدادات داخلية للسيرفر (مش بيانات الفريق)
+-- دلوقتي فيها حاجة واحدة: سر توقيع الجلسة لما ميكونش متحدد في متغيرات البيئة
+CREATE TABLE IF NOT EXISTS settings (
+  key    TEXT PRIMARY KEY,                                          -- اسم الإعداد
+  value  TEXT NOT NULL                                              -- قيمته
+);
