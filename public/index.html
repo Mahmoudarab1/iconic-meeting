@@ -254,9 +254,10 @@
               <label for="fPhone">رقم الموبايل *</label>
               <div class="input-wrap">
                 <span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></span>
-                <input class="input ltr" id="fPhone" type="tel" inputmode="numeric" dir="ltr" placeholder="01xxxxxxxxx">
+                <input class="input ltr" id="fPhone" type="tel" inputmode="numeric" dir="ltr" placeholder="05xxxxxxxx">
               </div>
               <span class="err" id="errPhone2" hidden></span>
+              <div class="form-hint" style="text-align:right;margin-top:6px">رقم سعودي: <bdi>0512345678</bdi> أو <bdi>+966512345678</bdi></div>
             </div>
 
             <div class="field">
@@ -292,6 +293,14 @@
                 </div>
                 <span class="err" id="errTime" hidden></span>
               </div>
+            </div>
+
+            <div class="field">
+              <label for="fSalesRep">السيلز اللي هيدخل الميتنج</label>
+              <select class="sel" id="fSalesRep" style="width:100%;height:52px;font-size:15px;padding:0 14px">
+                <option value="">غير محدد</option>
+              </select>
+              <div class="form-hint" id="salesRepHint" style="text-align:right;margin-top:6px" hidden></div>
             </div>
 
             <div class="section-label">ملاحظة قصيرة</div>

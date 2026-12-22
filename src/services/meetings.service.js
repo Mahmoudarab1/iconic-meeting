@@ -4,19 +4,22 @@
    ========================================================= */
 const db = require('../db');
 const { HttpError } = require('../utils/http');
+const { saudiMobile, digits } = require('../utils/validate');
 
 const now = () => new Date().toISOString();
 
-// استعلام أساسي: الميتنج + اسم اللي سجّله + اسم اللي قرر + اسم اللي قبله
+// استعلام أساسي: الميتنج + اسم اللي سجّله + اسم اللي قرر + اسم اللي قبله + السيلز المسؤول
 const SELECT_BASE = `
   SELECT m.*,
          c.name AS creator_name, c.role AS creator_role,
          d.name AS decider_name, d.role AS decider_role,
-         a.name AS accepter_name
+         a.name AS accepter_name,
+         s.name AS sales_rep_name
   FROM meetings m
   JOIN users c      ON c.id = m.created_by
   LEFT JOIN users d ON d.id = m.decided_by
   LEFT JOIN users a ON a.id = m.accepted_by
+  LEFT JOIN users s ON s.id = m.sales_rep_id
 `;
 
 // تحويل صف قاعدة البيانات للشكل اللي الواجهة بتستخدمه
@@ -31,6 +34,9 @@ function toApi(row) {
     time: row.meeting_time,
     note: row.note,
     status: row.status,
+    salesRep: row.sales_rep_id && row.sales_rep_name
+      ? { id: row.sales_rep_id, name: row.sales_rep_name }
+      : null,
     createdBy: { id: row.created_by, name: row.creator_name, role: row.creator_role },
     createdAt: row.created_at,
     acceptedBy: row.accepted_by ? { id: row.accepted_by, name: row.accepter_name } : null,
@@ -88,14 +94,15 @@ function getById(user, id) {
 
 const createMeeting = db.transaction((user, data) => {
   const ts = now();
+  const salesRepId = checkSalesRep(data.salesRepId);
   const info = db.prepare(`
     INSERT INTO meetings
       (org_id, client_name, client_mobile, company, meeting_date, meeting_time, note,
-       status, created_by, created_at, updated_at)
-    VALUES (1, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)
+       status, created_by, sales_rep_id, created_at, updated_at)
+    VALUES (1, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?)
   `).run(
     data.client, data.phone, data.company, data.date, data.time, data.note,
-    user.id, ts, ts
+    user.id, salesRepId, ts, ts
   );
 
   addHistory(info.lastInsertRowid, null, 'new', 'create', user, null);
@@ -105,6 +112,45 @@ const createMeeting = db.transaction((user, data) => {
 function create(user, data) {
   return createMeeting(user, data);
 }
+
+/* ---------- السيلز المسؤول (اللي هيدخل الميتنج) ---------- */
+
+// السيلز المسؤول: لازم مستخدم نشط ودوره «سيلز» ومش مرفوض.
+// مش شرط يكون سجّل دخول بجوجل — الاسم في قائمة الفريق المتوقع كفاية،
+// لأن التيلي سيلز بيسجّل «مين هيدخل الميتنج»، مش بيدّي صلاحية دخول.
+function checkSalesRep(id) {
+  if (id === null || id === undefined || id === '') return null;
+
+  const row = db.prepare('SELECT id, role, status, is_active FROM users WHERE id = ?').get(Number(id));
+  if (!row || row.role !== 'sales' || row.status === 'rejected' || !row.is_active) {
+    throw new HttpError(422, 'اختار سيلز من القائمة');
+  }
+  return row.id;
+}
+
+// السيلز المتاحين للاختيار في فورم الميتنج:
+// كل السيلز النشطين، حتى اللي لسه مسجّلش دخول (invited/pending)،
+// ومابنستبعدش غير المرفوضين والموقوفين.
+function salesReps() {
+  return db.prepare(`
+    SELECT id, name FROM users
+     WHERE role = 'sales' AND is_active = 1 AND status <> 'rejected'
+     ORDER BY name ASC
+  `).all().map(r => ({ id: r.id, name: r.name }));
+}
+
+// الأدمن بيصحّح السيلز المسؤول بعد ما الميتنج اتسجل
+const setSalesRep = db.transaction((user, id, salesRepId) => {
+  if (user.role !== 'admin') throw new HttpError(403, 'تغيير السيلز متاح للأدمن بس');
+
+  const row = db.prepare('SELECT id FROM meetings WHERE id = ?').get(id);
+  if (!row) throw new HttpError(404, 'الميتنج مش موجود');
+
+  db.prepare('UPDATE meetings SET sales_rep_id = ?, updated_at = ? WHERE id = ?')
+    .run(checkSalesRep(salesRepId), now(), id);
+
+  return toApi(db.prepare(SELECT_BASE + ' WHERE m.id = ?').get(id));
+});
 
 /* ---------- القرارات ---------- */
 
@@ -226,9 +272,21 @@ function buildLogWhere(user, filters) {
     params.push(memberId);
   }
   if (filters.q) {
-    where.push('(m.client_name LIKE ? OR m.company LIKE ? OR m.client_mobile LIKE ?)');
     const like = '%' + filters.q + '%';
-    params.push(like, like, like);
+    const phoneLikes = [like];
+    const qDigits = digits(filters.q);
+
+    // لو اللي مكتوب في البحث رقم: بندور كمان بالشكل الموحّد (9665xxxxxxxx)
+    // وكمان من غير الصفر اللي قدام، عشان 0512... يلاقي 966512...
+    if (qDigits.length >= 3) {
+      const asSaudi = saudiMobile(filters.q);
+      if (asSaudi) phoneLikes.push('%' + asSaudi + '%');
+      if (qDigits.startsWith('0')) phoneLikes.push('%' + qDigits.slice(1) + '%');
+    }
+
+    where.push('(m.client_name LIKE ? OR m.company LIKE ? OR '
+      + phoneLikes.map(() => 'm.client_mobile LIKE ?').join(' OR ') + ')');
+    params.push(like, like, ...phoneLikes);
   }
   return { sql: where.length ? ' WHERE ' + where.join(' AND ') : '', params };
 }
@@ -309,6 +367,8 @@ module.exports = {
   listFor,
   getById,
   create,
+  salesReps,
+  setSalesRep,
   acceptMeeting,
   rejectMeeting,
   markDone,

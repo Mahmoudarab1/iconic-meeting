@@ -12,6 +12,7 @@ const PERMISSIONS = {
   'meeting:decide':  ['sales', 'admin'],       // قبول أو رفض
   'meeting:done':    ['sales', 'admin'],       // تعليمه «تم»
   'meeting:delete':  ['admin'],                // حذف ميتنج (الأدمن بس، ومفيش حد تاني خالص)
+  'meeting:assign':  ['admin'],                // تصحيح «السيلز اللي هيدخل الميتنج» بعد التسجيل
 
   // المستخدمين
   'user:viewAll':    ['admin'],

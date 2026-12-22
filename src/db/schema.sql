@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS meetings (
   status         TEXT    NOT NULL DEFAULT 'new'
                  CHECK (status IN ('new','accepted','rejected','done','cancelled')),
   created_by     INTEGER NOT NULL REFERENCES users(id),             -- التيلي سيلز اللي سجّله
+  sales_rep_id   INTEGER REFERENCES users(id),                      -- السيلز اللي هيدخل الميتنج (اختياري، الأدمن بيصححه بعدين)
   created_at     TEXT    NOT NULL,                                  -- وقت التسجيل (ISO)
   decided_by     INTEGER REFERENCES users(id),                      -- آخر واحد خد قرار
   decided_at     TEXT,                                              -- وقت القرار (ISO)

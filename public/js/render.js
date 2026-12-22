@@ -37,6 +37,38 @@ function isAdmin() {
   return state.user && state.user.role === 'admin';
 }
 
+/* ---------- السيلز المسؤول عن الميتنج ---------- */
+
+// خيارات قائمة السيلز (لشاشة السجل — للأدمن)
+function salesRepOptions(selectedId, currentName) {
+  const reps = state.salesReps || [];
+  let out = '<option value="">غير محدد</option>';
+
+  // لو السيلز المسجّل مش في القائمة (اتوقف مثلًا) بنعرضه عشان مايتغيرش بالغلط
+  if (selectedId && !reps.some(r => String(r.id) === String(selectedId)) && currentName) {
+    out += '<option value="' + selectedId + '" selected>' + esc(currentName) + '</option>';
+  }
+
+  return out + reps.map(r =>
+    '<option value="' + r.id + '"' + (String(selectedId) === String(r.id) ? ' selected' : '') + '>'
+    + esc(r.name) + '</option>'
+  ).join('');
+}
+
+// قائمة اختيار السيلز جوه صف السجل (أدمن بس)
+function salesRepSelectHTML(m) {
+  return '<select class="sel" data-action="sales-rep" data-id="' + m.id + '"'
+    + ' style="width:auto;min-width:104px;height:30px;font-size:12px;padding:0 8px">'
+    + salesRepOptions(m.salesRep ? m.salesRep.id : '', m.salesRep ? m.salesRep.name : '')
+    + '</select>';
+}
+
+// خانة السيلز في الجداول: اسم، أو قائمة اختيار للأدمن
+function salesRepCellHTML(m) {
+  if (isAdmin()) return salesRepSelectHTML(m);
+  return m.salesRep ? esc(m.salesRep.name) : '—';
+}
+
 // كارت الميتنج: بيستخدم في الموبايل وفي شبكة الديسكتوب
 function cardHTML(m, mode) {
   const title = esc(m.company || m.client);
@@ -56,7 +88,10 @@ function cardHTML(m, mode) {
   } else if (mode === 'log') {
     const d = m.decidedBy ? decisionText(m) : 'بانتظار قرار السيلز';
     foot = '<span class="who">' + d + '</span>'
-      + '<span class="who">سجّله ' + esc(m.createdBy.name) + '</span>';
+      + '<span class="who">سجّله ' + esc(m.createdBy.name) + '</span>'
+      + (isAdmin()
+        ? '<span class="who">السيلز: ' + salesRepSelectHTML(m) + '</span>'
+        : (m.salesRep ? '<span class="who">السيلز: ' + esc(m.salesRep.name) + '</span>' : ''));
     if (isAdmin()) {
       foot += '<button class="btn btn-xs" data-action="delete-meeting" data-id="' + m.id + '"'
         + ' style="background:none;border:0;color:#FF7C80;padding:0;height:auto">حذف</button>';
@@ -87,6 +122,7 @@ function cardHTML(m, mode) {
     + '<h3>' + title + '</h3>'
     + '<div class="meta">' + client + '<span class="sep">·</span>' + phoneHTML(m.phone) + '</div>'
     + '<div class="meta"><bdi>' + dayLabel(m.date) + '</bdi><span class="sep">·</span>' + timeHTML(m.time) + '</div>'
+    + (m.salesRep ? '<div class="meta">السيلز: ' + esc(m.salesRep.name) + '</div>' : '')
     + '</div>'
     + statusChip(m.status)
     + '</div>'
@@ -113,6 +149,7 @@ function salesRowHTML(m) {
     + '<td><div>' + dayLabel(m.date) + '</div><div class="t-sub">' + timeHTML(m.time) + '</div></td>'
     + '<td><div class="who-cell"><div class="avatar sm">' + initials(m.createdBy.name) + '</div>'
     + '<div><div class="who-txt">' + esc(m.createdBy.name) + '</div><div class="who-sub">' + stampHTML(m.createdAt) + '</div></div></div></td>'
+    + '<td>' + (m.salesRep ? esc(m.salesRep.name) : '—') + '</td>'
     + '<td>' + statusChip(m.status) + '</td>'
     + '<td>' + act + '</td>'
     + '</tr>';
@@ -140,6 +177,7 @@ function logRowHTML(m) {
     + '<div><div class="who-txt">' + esc(m.createdBy.name) + '</div><div class="who-sub">' + stampHTML(m.createdAt) + '</div></div></div></td>'
     + '<td>' + decider + '</td>'
     + '<td>' + statusChip(m.status) + '</td>'
+    + '<td>' + salesRepCellHTML(m) + '</td>'
     + '<td style="max-width:260px;font-size:12px;color:#B4AEBB;line-height:1.6">' + note + '</td>'
     + (isAdmin()
       ? '<td><button class="btn btn-ghost btn-xs" data-action="delete-meeting" data-id="' + m.id + '" style="color:#FF7C80">حذف</button></td>'
@@ -165,10 +203,13 @@ function pagerHTML(page, pages) {
 function searchFilter(list) {
   const q = state.ui.search.trim().toLowerCase();
   if (!q) return list;
+  const qDigits = digitsOnly(q);
   return list.filter(m =>
     (m.company || '').toLowerCase().includes(q) ||
     (m.client || '').toLowerCase().includes(q) ||
-    digitsOnly(m.phone).includes(digitsOnly(q) || q)
+    (qDigits
+      ? phoneLocal(m.phone).includes(qDigits) || digitsOnly(m.phone).includes(qDigits)
+      : false)
   );
 }
 
@@ -368,7 +409,7 @@ function renderSales() {
 
   document.getElementById('salesTableWrap').innerHTML = rows.length
     ? '<table class="table"><thead><tr>'
-    + '<th>العميل / الشركة</th><th>الموبايل</th><th>الموعد</th><th>سجّله</th><th>الحالة</th><th>الإجراء</th>'
+    + '<th>العميل / الشركة</th><th>الموبايل</th><th>الموعد</th><th>سجّله</th><th>السيلز</th><th>الحالة</th><th>الإجراء</th>'
     + '</tr></thead><tbody>' + rows.map(salesRowHTML).join('') + '</tbody></table>'
     : '<div class="empty" style="border:0"><strong>مفيش نتايج</strong>جرّب فلتر تاني أو امسح البحث.</div>';
 }
@@ -418,7 +459,7 @@ function renderLog() {
   document.getElementById('logTableWrap').innerHTML = log.items.length
     ? '<table class="table"><thead><tr>'
     + '<th>العميل / الشركة</th><th>الموبايل</th><th>الموعد</th><th>سجّله</th>'
-    + '<th>قرار السيلز</th><th>الحالة</th><th>ملاحظة / سبب الرفض</th>'
+    + '<th>قرار السيلز</th><th>الحالة</th><th>السيلز</th><th>ملاحظة / سبب الرفض</th>'
     + (isAdmin() ? '<th></th>' : '')
     + '</tr></thead><tbody>' + log.items.map(logRowHTML).join('') + '</tbody></table>'
     + '<div class="pager">'

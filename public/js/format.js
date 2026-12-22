@@ -70,9 +70,33 @@ function stampHTML(isoTs) {
   if (day === todayISO()) return tl;
   return '<bdi>' + dayLabel(day) + '</bdi> · ' + tl;
 }
-// رقم الموبايل: 0100 234 5678
+// الرقم في الشكل الموحّد اللي بيتخزن في السيرفر: 9665xxxxxxxx
+// (نفس القواعد اللي في src/utils/validate.js)
+function saudiMobile(p) {
+  const d = String(p || '').replace(/\D/g, '');
+  if (d.length === 10 && d.startsWith('05')) return '966' + d.slice(1);   // 05xxxxxxxx
+  if (d.length === 9 && d.startsWith('5')) return '966' + d;              // 5xxxxxxxx
+  if (d.length === 12 && d.startsWith('9665')) return d;                  // 9665xxxxxxxx
+  if (d.length === 14 && d.startsWith('00966')) return d.slice(2);        // 009665xxxxxxxx
+  return null;
+}
+
+// الشكل المحلي للرقم (05xxxxxxxx) — للبحث والمقارنة
+function phoneLocal(p) {
+  const d = String(p || '').replace(/\D/g, '');
+  if (d.length === 12 && d.startsWith('9665')) return '0' + d.slice(3);
+  return d;
+}
+
+// رقم الموبايل للعرض: السعودي 9665xxxxxxxx بيظهر 051 234 5678،
+// والأرقام القديمة بتظهر زي ما كانت (0100 234 5678)
 function fmtPhone(p) {
   const d = String(p || '').replace(/\D/g, '');
+  if (d.length === 12 && d.startsWith('9665')) {
+    const local = '0' + d.slice(3);
+    return local.slice(0, 3) + ' ' + local.slice(3, 6) + ' ' + local.slice(6);
+  }
+  if (d.length === 10 && d.startsWith('05')) return d.slice(0, 3) + ' ' + d.slice(3, 6) + ' ' + d.slice(6);
   if (d.length === 11) return d.slice(0, 4) + ' ' + d.slice(4, 7) + ' ' + d.slice(7);
   return d;
 }

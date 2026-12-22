@@ -12,6 +12,7 @@ const state = {
   team: [],            // إحصائيات الفريق
   users: [],           // المستخدمين (للأدمن)
   roster: [],          // قائمة الفريق المتوقع (أسماء لسه مسجّلتش دخول)
+  salesReps: [],       // السيلز اللي يقدروا ياخدوا الميتنج (فورم ميتنج جديد)
   ui: {                // حالة الواجهة (مش محفوظة)
     view: 'telesales',
     salesFilter: 'all',
@@ -22,7 +23,7 @@ const state = {
     search: ''
   },
   log: { items: [], total: 0, page: 1, pages: 1, pageSize: 10, counts: {}, months: [], members: [] },
-  form: { client: '', phone: '', company: '', date: '', time: '', note: '' },
+  form: { client: '', phone: '', company: '', date: '', time: '', note: '', salesRep: '' },
   reject: { id: null, reason: '', text: '' }
 };
 
@@ -190,6 +191,10 @@ async function loadLog() {
 
 // بنجيب كل حاجة محتاجينها مرة واحدة، وبعدين نرسم
 async function refreshAll() {
+  // قائمة السيلز محتاجها التيلي سيلز (فورم الميتنج) والأدمن (تصحيح السيلز بعدين)
+  const wantUsers = state.user.role === 'admin';
+  const wantReps = state.user.role === 'telesales' || state.user.role === 'admin';
+
   const jobs = [API.meetings(), API.log({
     status: state.ui.logFilter,
     month: state.ui.logMonth,
@@ -199,18 +204,23 @@ async function refreshAll() {
     pageSize: 10
   }), API.team()];
 
-  if (state.user.role === 'admin') jobs.push(API.users());
+  if (wantUsers) jobs.push(API.users());
+  if (wantReps) jobs.push(API.salesReps());
 
-  const [meetingsRes, logRes, teamRes, usersRes] = await Promise.all(jobs);
+  const results = await Promise.all(jobs);
 
-  state.meetings = meetingsRes.items;
-  state.log = logRes;
-  state.ui.logPage = logRes.page;
-  state.team = teamRes.members;
-  if (usersRes) {
+  state.meetings = results[0].items;
+  state.log = results[1];
+  state.ui.logPage = state.log.page;
+  state.team = results[2].members;
+
+  let next = 3;
+  if (wantUsers) {
+    const usersRes = results[next++];
     state.users = usersRes.users;
     state.roster = usersRes.roster || [];
   }
+  if (wantReps) state.salesReps = results[next++].reps || [];
 
   renderAll();
 }
@@ -315,11 +325,12 @@ async function confirmReject() {
 /* ---------- شاشة ميتنج جديد ---------- */
 
 function openNewForm() {
-  state.form = { client: '', phone: '', company: '', date: todayISO(), time: '', note: '' };
+  state.form = { client: '', phone: '', company: '', date: todayISO(), time: '', note: '', salesRep: '' };
   document.getElementById('fClient').value = '';
   document.getElementById('fPhone').value = '';
   document.getElementById('fCompany').value = '';
   document.getElementById('fNote').value = '';
+  document.getElementById('fSalesRep').value = '';
   ['errClient', 'errPhone2', 'errDate', 'errTime'].forEach(id => setErr(id, ''));
   document.getElementById('dateBtn').classList.remove('invalid');
   document.getElementById('timeBtn').classList.remove('invalid');
@@ -352,13 +363,34 @@ function syncFormPickers() {
 
 function renderNewForm() {
   syncFormPickers();
+  renderSalesRepSelect();
+}
+
+// قائمة السيلز في فورم الميتنج.
+// لو مفيش سيلز في النظام، الحقل بيتقفل ويظهر تنبيه بدل ما الفورم يبوظ.
+function renderSalesRepSelect() {
+  const el = document.getElementById('fSalesRep');
+  if (!el) return;
+
+  const reps = state.salesReps || [];
+  el.innerHTML = '<option value="">غير محدد</option>'
+    + reps.map(r => '<option value="' + r.id + '"'
+      + (String(state.form.salesRep) === String(r.id) ? ' selected' : '') + '>'
+      + esc(r.name) + '</option>').join('');
+  el.disabled = reps.length === 0;
+
+  const hint = document.getElementById('salesRepHint');
+  if (hint) {
+    hint.hidden = reps.length > 0;
+    hint.textContent = 'مفيش سيلز متاح دلوقتي — الأدمن يضيفه من شاشة المستخدمين.';
+  }
 }
 
 async function saveMeeting(e) {
   e.preventDefault();
 
   const client = document.getElementById('fClient').value.trim();
-  const phone = digitsOnly(document.getElementById('fPhone').value);
+  const phone = saudiMobile(document.getElementById('fPhone').value);   // الشكل الموحّد 9665xxxxxxxx
   const company = document.getElementById('fCompany').value.trim();
   const note = document.getElementById('fNote').value.trim();
 
@@ -370,7 +402,11 @@ async function saveMeeting(e) {
   };
 
   if (client.length < 2) fail('errClient', 'اكتب اسم العميل', 'fClient'); else setErr('errClient', '');
-  if (phone.length < 10 || phone.length > 15) fail('errPhone2', 'اكتب رقم موبايل صحيح', 'fPhone'); else setErr('errPhone2', '');
+  if (!phone) {
+    fail('errPhone2', digitsOnly(document.getElementById('fPhone').value)
+      ? 'اكتب رقم سعودي صحيح (مثال: 0512345678)'
+      : 'اكتب رقم الموبايل', 'fPhone');
+  } else setErr('errPhone2', '');
   if (!state.form.date) { setErr('errDate', 'اختار تاريخ الميتنج'); document.getElementById('dateBtn').classList.add('invalid'); ok = false; } else setErr('errDate', '');
   if (!state.form.time) { setErr('errTime', 'اختار وقت الميتنج'); document.getElementById('timeBtn').classList.add('invalid'); ok = false; } else setErr('errTime', '');
 
@@ -380,6 +416,7 @@ async function saveMeeting(e) {
     const res = await API.createMeeting({
       client: client,
       phone: phone,
+      salesRepId: state.form.salesRep ? Number(state.form.salesRep) : null,
       company: company,
       date: state.form.date,
       time: state.form.time,
@@ -466,6 +503,15 @@ async function removeRoster(id) {
   try {
     await API.removeRoster(id);
     toast('تم المسح');
+    await refreshAll();
+  } catch (err) { handleError(err); }
+}
+
+// الأدمن بيصحّح السيلز المسؤول عن ميتنج بعد ما اتسجل
+async function changeSalesRep(id, value) {
+  try {
+    await API.setSalesRep(id, value ? Number(value) : null);
+    toast('تم تحديث السيلز المسؤول');
     await refreshAll();
   } catch (err) { handleError(err); }
 }
@@ -645,11 +691,16 @@ function bindEvents() {
     }
   });
 
-  // تغيير الدور من شاشة المستخدمين
+  // تغيير الدور من شاشة المستخدمين + تصحيح السيلز من شاشة السجل
   document.addEventListener('change', e => {
     const el = e.target;
-    if (el.dataset && el.dataset.action === 'user-role') {
+    if (!el.dataset) return;
+    if (el.dataset.action === 'user-role') {
       changeUserRole(Number(el.dataset.id), el.value);
+    } else if (el.dataset.action === 'sales-rep') {
+      changeSalesRep(Number(el.dataset.id), el.value);
+    } else if (el.id === 'fSalesRep') {
+      state.form.salesRep = el.value;
     }
   });
 
@@ -701,10 +752,10 @@ function bindEvents() {
     });
   });
 
-  // تنسيق رقم الموبايل بعد الكتابة (0100 234 5678)
+  // تنسيق رقم الموبايل بعد الكتابة (051 234 5678)
   document.getElementById('fPhone').addEventListener('blur', e => {
     const d = digitsOnly(e.target.value);
-    if (d.length === 11) e.target.value = fmtPhone(d);
+    if (d.length >= 9) e.target.value = fmtPhone(d);
   });
 
   // عدّاد الملاحظة

@@ -41,7 +41,7 @@ router.get('/export.csv', (req, res) => {
 
   const csv = toCsv(
     ['الشركة', 'العميل', 'الموبايل', 'التاريخ', 'الوقت', 'الحالة', 'سجّله', 'وقت التسجيل',
-      'قرار السيلز', 'وقت القرار', 'ملاحظة', 'سبب الرفض'],
+      'السيلز المسؤول', 'قرار السيلز', 'وقت القرار', 'ملاحظة', 'سبب الرفض'],
     rows.map(m => [
       m.company,
       m.client,
@@ -51,6 +51,7 @@ router.get('/export.csv', (req, res) => {
       labels[m.status] || m.status,
       m.createdBy.name,
       stamp(m.createdAt),
+      m.salesRep ? m.salesRep.name : '',
       m.decidedBy ? m.decidedBy.name : '',
       stamp(m.decidedAt),
       m.note,

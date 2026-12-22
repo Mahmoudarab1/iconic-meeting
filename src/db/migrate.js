@@ -3,6 +3,7 @@
    الحالات اللي بيعالجها:
      ١) نسخة بكلمة سر (password_hash) → النسخة الحالية (دخول بجوجل)
      ٢) نسخة بجوجل من غير حالة «invited» (قائمة الفريق المتوقع)
+     ٣) نسخة من غير عمود «السيلز المسؤول» في جدول الميتنجات
    في الحالتين بنعمل نسخة أمان من الملف، وبعدين نعيد بناء جدول users
    مع الحفاظ على نفس الأرقام (ids) وكل الميتنجات اللي بتشاور عليه.
    ========================================================= */
@@ -58,8 +59,27 @@ function rebuild(db, selectSql) {
   if (broken.length) console.error('[ترقية] تحذير: فيه علاقات محتاجة مراجعة:', broken);
 }
 
+// عمود «السيلز المسؤول» في جدول الميتنجات
+// (اتضاف بعد ما النظام اشتغل، فقواعد البيانات القديمة محتاجاها)
+function addSalesRepColumn(db, dbPath) {
+  if (!tableExists(db, 'meetings')) return { migrated: false };
+  if (columnsOf(db, 'meetings').includes('sales_rep_id')) return { migrated: false };
+
+  const copy = backup(dbPath);
+  console.log('[ترقية] بنضيف عمود «السيلز المسؤول» لجدول الميتنجات.');
+  if (copy) console.log('[ترقية] نسخة احتياطية: ' + copy);
+
+  // العمود اختياري (NULL)، فالميتنجات القديمة بتفضل زي ما هي من غير سيلز
+  db.exec('ALTER TABLE meetings ADD COLUMN sales_rep_id INTEGER REFERENCES users(id)');
+
+  return { migrated: true, backup: copy };
+}
+
 function migrate(db, dbPath) {
-  if (!tableExists(db, 'users')) return { migrated: false };
+  // ٠) عمود السيلز المسؤول (لأي قاعدة بيانات اشتغلت قبل التعديل ده)
+  const column = addSalesRepColumn(db, dbPath);
+
+  if (!tableExists(db, 'users')) return { migrated: column.migrated };
 
   const cols = columnsOf(db, 'users');
   const tableSql = usersTableSql(db);
@@ -114,7 +134,7 @@ function migrate(db, dbPath) {
     return { migrated: true, backup: copy };
   }
 
-  return { migrated: false };
+  return { migrated: column.migrated, backup: column.backup };
 }
 
 module.exports = migrate;

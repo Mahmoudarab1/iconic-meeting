@@ -16,6 +16,12 @@ router.get('/', (req, res) => {
   res.json({ items: meetings.listFor(req.user) });
 });
 
+// GET /api/meetings/sales-reps — السيلز اللي يقدروا ياخدوا الميتنج (لفورم «ميتنج جديد»)
+// لازم يكون قبل /:id عشان مايتقريش كـ id
+router.get('/sales-reps', requirePermission('meeting:create'), (req, res) => {
+  res.json({ reps: meetings.salesReps() });
+});
+
 // GET /api/meetings/:id — ميتنج واحد + سجل تغييراته
 router.get('/:id', (req, res) => {
   res.json(meetings.getById(req.user, Number(req.params.id)));
@@ -56,6 +62,14 @@ router.post('/:id/cancel', requirePermission('meeting:cancel'), (req, res) => {
 // DELETE /api/meetings/:id — حذف ميتنج (الأدمن بس، ومفيش حد تاني خالص)
 router.delete('/:id', requirePermission('meeting:delete'), (req, res) => {
   res.json(meetings.deleteMeeting(req.user, Number(req.params.id)));
+});
+
+// PATCH /api/meetings/:id/sales-rep — الأدمن بيصحّح السيلز المسؤول (أو يلغيه)
+router.patch('/:id/sales-rep', requirePermission('meeting:assign'), (req, res) => {
+  const raw = (req.body || {}).salesRepId;
+  const salesRepId = raw === null || raw === '' ? null : Number(raw);
+  const meeting = meetings.setSalesRep(req.user, Number(req.params.id), salesRepId);
+  res.json({ meeting });
 });
 
 module.exports = router;

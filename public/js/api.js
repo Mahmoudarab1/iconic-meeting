@@ -50,6 +50,8 @@ const API = {
   /* --- الاجتماعات --- */
   meetings: () => apiFetch('/api/meetings'),
   createMeeting: data => apiFetch('/api/meetings', { method: 'POST', body: data }),
+  salesReps: () => apiFetch('/api/meetings/sales-reps'),
+  setSalesRep: (id, salesRepId) => apiFetch('/api/meetings/' + id + '/sales-rep', { method: 'PATCH', body: { salesRepId } }),
   accept: id => apiFetch('/api/meetings/' + id + '/accept', { method: 'POST' }),
   reject: (id, reason) => apiFetch('/api/meetings/' + id + '/reject', { method: 'POST', body: reason }),
   done: id => apiFetch('/api/meetings/' + id + '/done', { method: 'POST' }),
