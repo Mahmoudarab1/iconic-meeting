@@ -1,0 +1,637 @@
+/* =========================================================
+   رسم الشاشات
+   كل دالة بتاخد البيانات من state وبتكتب HTML في الصفحة
+   (مفيش أي طلبات شبكة هنا — الطلبات في app.js)
+   ========================================================= */
+
+const VIEWS = ['telesales', 'sales', 'new', 'log', 'team', 'admin', 'settings'];
+
+/* ---------- قطع مشتركة ---------- */
+
+// شيبس الحالة الملوّن
+function statusChip(status) {
+  const s = STATUS[status] || STATUS.new;
+  return '<span class="chip chip--' + s.cls + '">' + s.label + '</span>';
+}
+
+// نص القرار: مين قرر وإمتى
+function decisionText(m) {
+  if (!m.decidedBy) return '';
+  const verb = m.status === 'rejected' ? 'رفضه'
+    : m.status === 'cancelled' ? 'ألغاه'
+      : m.status === 'done' ? 'خلّصه' : 'قبله';
+  let s = verb + ' ' + esc(m.decidedBy.name) + ' · ' + stampHTML(m.decidedAt);
+  if (m.status === 'rejected' && m.rejectReason && m.rejectReason.chip) {
+    s += ' · ' + esc(m.rejectReason.chip);
+  }
+  return s;
+}
+
+// هل المستخدم الحالي يقدر ياخد قرار على ميتنج؟ (السيلز، والأدمن نيابة عنه)
+function canDecide() {
+  return state.user && (state.user.role === 'sales' || state.user.role === 'admin');
+}
+
+// هل المستخدم أدمن؟
+function isAdmin() {
+  return state.user && state.user.role === 'admin';
+}
+
+/* ---------- السيلز المسؤول عن الميتنج ---------- */
+
+// خيارات قائمة السيلز (لشاشة السجل — للأدمن)
+function salesRepOptions(selectedId, currentName) {
+  const reps = state.salesReps || [];
+  let out = '<option value="">غير محدد</option>';
+
+  // لو السيلز المسجّل مش في القائمة (اتوقف مثلًا) بنعرضه عشان مايتغيرش بالغلط
+  if (selectedId && !reps.some(r => String(r.id) === String(selectedId)) && currentName) {
+    out += '<option value="' + selectedId + '" selected>' + esc(currentName) + '</option>';
+  }
+
+  return out + reps.map(r =>
+    '<option value="' + r.id + '"' + (String(selectedId) === String(r.id) ? ' selected' : '') + '>'
+    + esc(r.name) + '</option>'
+  ).join('');
+}
+
+// قائمة اختيار السيلز جوه صف السجل (أدمن بس)
+function salesRepSelectHTML(m) {
+  return '<select class="sel" data-action="sales-rep" data-id="' + m.id + '"'
+    + ' style="width:auto;min-width:104px;height:30px;font-size:12px;padding:0 8px">'
+    + salesRepOptions(m.salesRep ? m.salesRep.id : '', m.salesRep ? m.salesRep.name : '')
+    + '</select>';
+}
+
+// خانة السيلز في الجداول: اسم، أو قائمة اختيار للأدمن
+function salesRepCellHTML(m) {
+  if (isAdmin()) return salesRepSelectHTML(m);
+  return m.salesRep ? esc(m.salesRep.name) : '—';
+}
+
+// كارت الميتنج: بيستخدم في الموبايل وفي شبكة الديسكتوب
+function cardHTML(m, mode) {
+  const title = esc(m.company || m.client);
+  const client = esc(m.client);
+  let foot = '';
+  let actions = '';
+
+  if (mode === 'telesales') {
+    foot = m.decidedBy
+      ? '<span class="who">' + decisionText(m) + '</span>'
+      : '<span class="who">بانتظار قرار السيلز</span>';
+    // الإلغاء متاح لصاحب الميتنج طالما لسه ماتقررش
+    if (m.status === 'new' && m.createdBy.id === state.user.id) {
+      foot += '<button class="btn btn-xs" data-action="cancel" data-id="' + m.id + '"'
+        + ' style="background:none;border:0;color:#6E6875;padding:0;height:auto">إلغاء الميتنج</button>';
+    }
+  } else if (mode === 'log') {
+    const d = m.decidedBy ? decisionText(m) : 'بانتظار قرار السيلز';
+    foot = '<span class="who">' + d + '</span>'
+      + '<span class="who">سجّله ' + esc(m.createdBy.name) + '</span>'
+      + (isAdmin()
+        ? '<span class="who">السيلز: ' + salesRepSelectHTML(m) + '</span>'
+        : (m.salesRep ? '<span class="who">السيلز: ' + esc(m.salesRep.name) + '</span>' : ''));
+    if (isAdmin()) {
+      foot += '<button class="btn btn-xs" data-action="delete-meeting" data-id="' + m.id + '"'
+        + ' style="background:none;border:0;color:#FF7C80;padding:0;height:auto">حذف</button>';
+    }
+  } else {
+    foot = '<span class="who">'
+      + '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="opacity:.75;flex:0 0 auto"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-3.6 4.4-5.4 8-5.4s6.5 1.8 8 5.4"/></svg>'
+      + 'سجّله ' + esc(m.createdBy.name) + ' · ' + roleLabel(m.createdBy.role) + ' · ' + stampHTML(m.createdAt) + '</span>';
+  }
+
+  if (mode === 'sales' && canDecide() && m.status === 'new') {
+    actions = '<div class="mactions">'
+      + '<button class="btn btn-accept" data-action="accept" data-id="' + m.id + '">'
+      + '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="m5 12.5 4.5 4.5L19 7"/></svg> قبول</button>'
+      + '<button class="btn btn-reject" data-action="reject" data-id="' + m.id + '">'
+      + '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 6l12 12M18 6 6 18"/></svg> رفض</button>'
+      + '</div>';
+  } else if (mode === 'sales' && canDecide() && m.status === 'accepted') {
+    actions = '<div class="mactions">'
+      + '<button class="btn btn-done" data-action="done" data-id="' + m.id + '">'
+      + '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="m5 12.5 4.5 4.5L19 7"/></svg> تم التنفيذ</button>'
+      + '</div>';
+  }
+
+  return '<article class="mcard" data-status="' + m.status + '" data-id="' + m.id + '">'
+    + '<div class="mcard-head">'
+    + '<div>'
+    + '<h3>' + title + '</h3>'
+    + '<div class="meta">' + client + '<span class="sep">·</span>' + phoneHTML(m.phone) + '</div>'
+    + '<div class="meta"><bdi>' + dayLabel(m.date) + '</bdi><span class="sep">·</span>' + timeHTML(m.time) + '</div>'
+    + (m.salesRep ? '<div class="meta">السيلز: ' + esc(m.salesRep.name) + '</div>' : '')
+    + '</div>'
+    + statusChip(m.status)
+    + '</div>'
+    + (m.note ? '<div class="note">' + esc(m.note) + '</div>' : '')
+    + '<div class="mfoot">' + foot + '</div>'
+    + actions
+    + '</article>';
+}
+
+// صف في جدول السيلز (ديسكتوب)
+function salesRowHTML(m) {
+  let act = '—';
+  if (canDecide() && m.status === 'new') {
+    act = '<div class="tbl-actions">'
+      + '<button class="btn-tbl accept" data-action="accept" data-id="' + m.id + '">قبول</button>'
+      + '<button class="btn-tbl reject" data-action="reject" data-id="' + m.id + '">رفض</button>'
+      + '</div>';
+  } else if (canDecide() && m.status === 'accepted') {
+    act = '<button class="btn-tbl done" data-action="done" data-id="' + m.id + '">تم</button>';
+  }
+  return '<tr>'
+    + '<td><div class="t-company">' + esc(m.company || m.client) + '</div><div class="t-client">' + esc(m.client) + '</div></td>'
+    + '<td class="t-num">' + phoneHTML(m.phone) + '</td>'
+    + '<td><div>' + dayLabel(m.date) + '</div><div class="t-sub">' + timeHTML(m.time) + '</div></td>'
+    + '<td><div class="who-cell"><div class="avatar sm">' + initials(m.createdBy.name) + '</div>'
+    + '<div><div class="who-txt">' + esc(m.createdBy.name) + '</div><div class="who-sub">' + stampHTML(m.createdAt) + '</div></div></div></td>'
+    + '<td>' + (m.salesRep ? esc(m.salesRep.name) : '—') + '</td>'
+    + '<td>' + statusChip(m.status) + '</td>'
+    + '<td>' + act + '</td>'
+    + '</tr>';
+}
+
+// صف في جدول السجل (ديسكتوب)
+function logRowHTML(m) {
+  let note = '—';
+  const rr = m.rejectReason;
+  if (rr && (rr.chip || rr.text)) {
+    note = (rr.chip ? '<b>' + esc(rr.chip) + '</b>' : '') + (rr.text ? (rr.chip ? ' · ' : '') + esc(rr.text) : '');
+  } else if (m.note) {
+    note = esc(m.note);
+  }
+  const decider = m.decidedBy
+    ? '<div class="who-cell"><div class="avatar sm">' + initials(m.decidedBy.name) + '</div>'
+      + '<div><div class="who-txt">' + esc(m.decidedBy.name) + '</div><div class="who-sub">' + stampHTML(m.decidedAt) + '</div></div></div>'
+    : '<span style="color:#6E6875;font-size:12px">بانتظار قرار السيلز</span>';
+
+  return '<tr>'
+    + '<td><div class="t-company">' + esc(m.company || m.client) + '</div><div class="t-client">' + esc(m.client) + '</div></td>'
+    + '<td class="t-num">' + phoneHTML(m.phone) + '</td>'
+    + '<td><div>' + dayLabel(m.date) + '</div><div class="t-sub">' + timeHTML(m.time) + '</div></td>'
+    + '<td><div class="who-cell"><div class="avatar sm">' + initials(m.createdBy.name) + '</div>'
+    + '<div><div class="who-txt">' + esc(m.createdBy.name) + '</div><div class="who-sub">' + stampHTML(m.createdAt) + '</div></div></div></td>'
+    + '<td>' + decider + '</td>'
+    + '<td>' + statusChip(m.status) + '</td>'
+    + '<td>' + salesRepCellHTML(m) + '</td>'
+    + '<td style="max-width:260px;font-size:12px;color:#B4AEBB;line-height:1.6">' + note + '</td>'
+    + (isAdmin()
+      ? '<td><button class="btn btn-ghost btn-xs" data-action="delete-meeting" data-id="' + m.id + '" style="color:#FF7C80">حذف</button></td>'
+      : '')
+    + '</tr>';
+}
+
+// أرقام الصفحات
+function pagerHTML(page, pages) {
+  let out = '<button data-action="page" data-value="' + (page - 1) + '"' + (page === 1 ? ' disabled' : '') + '>›</button>';
+  for (let i = 1; i <= pages; i++) {
+    if (pages > 6 && i !== 1 && i !== pages && Math.abs(i - page) > 1) {
+      if (i === 2 || i === pages - 1) out += '<button disabled>…</button>';
+      continue;
+    }
+    out += '<button data-action="page" data-value="' + i + '"' + (i === page ? ' class="on"' : '') + '>' + i + '</button>';
+  }
+  out += '<button data-action="page" data-value="' + (page + 1) + '"' + (page === pages ? ' disabled' : '') + '>‹</button>';
+  return out;
+}
+
+// فلترة البحث في القوائم (اسم العميل / الشركة / الموبايل)
+function searchFilter(list) {
+  const q = state.ui.search.trim().toLowerCase();
+  if (!q) return list;
+  const qDigits = digitsOnly(q);
+  return list.filter(m =>
+    (m.company || '').toLowerCase().includes(q) ||
+    (m.client || '').toLowerCase().includes(q) ||
+    (qDigits
+      ? phoneLocal(m.phone).includes(qDigits) || digitsOnly(m.phone).includes(qDigits)
+      : false)
+  );
+}
+
+// تعبئة قائمة اختيار (select) مع الحفاظ على الاختيار الحالي
+function fillSelect(id, options, value) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.innerHTML = options.map(([val, label]) =>
+    '<option value="' + val + '"' + (String(value) === String(val) ? ' selected' : '') + '>' + label + '</option>'
+  ).join('');
+}
+
+/* ---------- الهيدر والسايدبار ---------- */
+
+function renderChrome() {
+  const u = state.user;
+  const role = roleLabel(u.role);
+  const ini = initials(u.name);
+
+  document.getElementById('sbName').textContent = u.name;
+  document.getElementById('sbRole').textContent = role;
+  ['sbAvatar', 'tbAvatar', 'telAvatar', 'setAvatar'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = ini;
+  });
+  document.getElementById('telHelloName').textContent = u.name;
+  document.getElementById('salesMSub').textContent = u.name + ' • ' + role;
+  document.getElementById('setName').textContent = u.name;
+  document.getElementById('setMeta').innerHTML = role + ' · ' + phoneHTML(u.mobile);
+
+  // النافيجيشن حسب الدور
+  document.querySelectorAll('[data-nav="sales"]').forEach(el => {
+    el.style.display = (u.role === 'sales' || u.role === 'admin') ? '' : 'none';
+  });
+  document.querySelectorAll('[data-nav="telesales"]').forEach(el => {
+    el.style.display = (u.role === 'telesales' || u.role === 'admin') ? '' : 'none';
+  });
+  document.querySelectorAll('[data-nav="admin"]').forEach(el => {
+    el.style.display = u.role === 'admin' ? '' : 'none';
+  });
+  document.getElementById('bnHomeLabel').textContent =
+    u.role === 'telesales' ? 'اجتماعات' : 'الواردة';
+
+  // صف «إدارة المستخدمين» في الإعدادات
+  const adminRow = document.getElementById('adminUsersRow');
+  if (adminRow) adminRow.hidden = u.role !== 'admin';
+
+  // شارة عدد طلبات الانضمام على عنصر «المستخدمين» (للأدمن بس)
+  const pendingCount = u.role === 'admin' ? pendingRequests().length : 0;
+  const adminNav = document.querySelector('.nav-item[data-nav="admin"]');
+  if (adminNav) {
+    let badge = adminNav.querySelector('.nav-badge');
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'nav-badge';
+      adminNav.appendChild(badge);
+    }
+    badge.textContent = pendingCount;
+    badge.hidden = pendingCount === 0;
+  }
+
+  // العنصر النشط في النافيجيشن
+  const active = state.ui.view === 'new'
+    ? (u.role === 'telesales' ? 'telesales' : 'sales')
+    : state.ui.view;
+  document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('on', b.dataset.nav === active));
+  document.querySelectorAll('.bn-item').forEach(b => {
+    const target = b.dataset.nav === 'home' ? (u.role === 'telesales' ? 'telesales' : 'sales') : b.dataset.nav;
+    b.classList.toggle('on', target === active);
+  });
+
+  // شارة الإشعارات = الاجتماعات اللي مستنية قرار
+  const pending = state.meetings.filter(m => m.status === 'new').length;
+  const badge = document.getElementById('bellBadge');
+  badge.textContent = pending;
+  badge.hidden = pending === 0;
+
+  // عناوين الصفحات
+  const now = new Date();
+  const monthName = AR_MONTHS[now.getMonth()] + ' ' + now.getFullYear();
+  document.getElementById('logPageSub').textContent = 'كل اجتماعات الفريق · ' + monthName;
+  document.getElementById('logMSub').textContent = state.log.total + ' ميتنج · ' + monthName;
+  document.getElementById('salesPageSub').textContent =
+    AR_DAYS[now.getDay()] + ' ' + now.getDate() + ' ' + monthName + ' · فريق المبيعات';
+  document.getElementById('telPageSub').textContent = 'الاجتماعات اللي سجلتها · ' + monthName;
+}
+
+/* ---------- الشاشة الحالية ---------- */
+
+function renderCurrentView() {
+  VIEWS.forEach(v => {
+    const el = document.getElementById('view-' + v);
+    if (el) el.classList.toggle('hidden', v !== state.ui.view);
+  });
+
+  // في شاشة «ميتنج جديد» بنخفي النافيجيشن السفلي عشان التركيز على الفورم
+  const bn = document.querySelector('.bottomnav');
+  if (bn) bn.style.display = state.ui.view === 'new' ? 'none' : '';
+
+  if (state.ui.view === 'telesales') renderTelesales();
+  if (state.ui.view === 'sales') renderSales();
+  if (state.ui.view === 'new') renderNewForm();
+  if (state.ui.view === 'log') renderLog();
+  if (state.ui.view === 'team') renderTeam();
+  if (state.ui.view === 'admin') renderAdmin();
+  if (state.ui.view === 'settings') renderSettings();
+}
+
+function renderAll() {
+  renderChrome();
+  renderCurrentView();
+}
+
+/* ---------- شاشة التيلي سيلز ---------- */
+
+function myMeetings() {
+  return state.meetings
+    .filter(m => m.createdBy.id === state.user.id)
+    .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+}
+
+function renderTelesales() {
+  const list = searchFilter(myMeetings());
+  document.getElementById('telCount').textContent = list.length;
+
+  document.getElementById('telList').innerHTML = list.length
+    ? list.map(m => cardHTML(m, 'telesales')).join('')
+    : '<div class="empty"><strong>لسه مفيش اجتماعات باسمك</strong>اضغط «ميتنج جديد» وسجّل أول مكالمة.</div>';
+
+  const c = st => list.filter(m => m.status === st).length;
+  document.getElementById('telKpis').innerHTML = [
+    ['إجمالي اجتماعات', list.length, 'من أول الشهر', 'v'],
+    ['بانتظار القرار', c('new'), 'مستنية السيلز', 'a'],
+    ['مقبولة', c('accepted'), 'جاهزة للتنفيذ', 'g'],
+    ['تمت', c('done'), 'خلصت', 'i'],
+    ['ملغية', c('cancelled') + c('rejected'), 'مرفوضة أو ملغية', 'r']
+  ].map(([label, num, sub, cls]) =>
+    '<div class="kpi ' + cls + '"><div class="k-label"><i></i>' + label + '</div>'
+    + '<div class="k-num">' + num + '</div><div class="k-sub">' + sub + '</div></div>'
+  ).join('');
+}
+
+/* ---------- شاشة السيلز ---------- */
+
+function renderSales() {
+  const pending = searchFilter(state.meetings.filter(m => m.status === 'new')
+    .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)));
+  const accepted = searchFilter(state.meetings.filter(m => m.status === 'accepted')
+    .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)));
+
+  document.getElementById('salesPending').textContent = pending.length + ' بانتظار قرار';
+  document.getElementById('salesPendingList').innerHTML = pending.length
+    ? pending.map(m => cardHTML(m, 'sales')).join('')
+    : '<div class="empty"><strong>مفيش اجتماعات جديدة</strong>كل اللي جالك اتراجع.</div>';
+  document.getElementById('salesAcceptedList').innerHTML = accepted.length
+    ? accepted.map(m => cardHTML(m, 'sales')).join('')
+    : '<div class="empty"><strong>مفيش اجتماعات مقبولة</strong>لما تقبل ميتنج هيظهر هنا لحد ما تنفذه.</div>';
+
+  // مؤشرات الديسكتوب
+  const today = todayISO();
+  const month = new Date().getMonth();
+  const inMonth = m => parseISO(m.date).getMonth() === month;
+
+  document.getElementById('salesKpis').innerHTML = [
+    ['بانتظار القرار', pending.length, 'محتاجة قبول أو رفض', 'a'],
+    ['مقبولة اليوم', state.meetings.filter(m => m.status === 'accepted' && m.date === today).length, 'ميعادها النهاردة', 'g'],
+    ['مرفوضة', state.meetings.filter(m => m.status === 'rejected').length, 'اترفضت', 'r'],
+    ['تمت', state.meetings.filter(m => m.status === 'done').length, 'خلصت فعلاً', 'i'],
+    ['إجمالي الشهر', state.meetings.filter(inMonth).length, AR_MONTHS[month] + ' ' + new Date().getFullYear(), 'v']
+  ].map(([label, num, sub, cls]) =>
+    '<div class="kpi ' + cls + '"><div class="k-label"><i></i>' + label + '</div>'
+    + '<div class="k-num">' + num + '</div><div class="k-sub">' + sub + '</div></div>'
+  ).join('');
+
+  // فلاتر الديسكتوب
+  const counts = {
+    all: state.meetings.length,
+    new: state.meetings.filter(m => m.status === 'new').length,
+    accepted: state.meetings.filter(m => m.status === 'accepted').length,
+    rejected: state.meetings.filter(m => m.status === 'rejected').length,
+    done: state.meetings.filter(m => m.status === 'done').length
+  };
+  const labels = { all: 'الكل', new: 'جديد', accepted: 'مقبول', rejected: 'مرفوض', done: 'تم' };
+  document.getElementById('salesFilters').innerHTML = Object.keys(counts).map(key =>
+    '<button class="fchip' + (state.ui.salesFilter === key ? ' on' : '') + '" data-action="sales-filter" data-value="' + key + '">'
+    + labels[key] + ' <span class="n">' + counts[key] + '</span></button>'
+  ).join('') + '<span class="list-label">قائمة الاجتماعات · ' + counts.all + ' ميتنج</span>';
+
+  // جدول الديسكتوب
+  let rows = state.meetings.slice();
+  if (state.ui.salesFilter !== 'all') rows = rows.filter(m => m.status === state.ui.salesFilter);
+  rows = rows.sort((a, b) => {
+    const rank = { new: 0, accepted: 1, rejected: 2, done: 3, cancelled: 4 };
+    return (rank[a.status] - rank[b.status]) || (a.date + a.time).localeCompare(b.date + b.time);
+  });
+  rows = searchFilter(rows);
+
+  document.getElementById('salesTableWrap').innerHTML = rows.length
+    ? '<table class="table"><thead><tr>'
+    + '<th>العميل / الشركة</th><th>الموبايل</th><th>الموعد</th><th>سجّله</th><th>السيلز</th><th>الحالة</th><th>الإجراء</th>'
+    + '</tr></thead><tbody>' + rows.map(salesRowHTML).join('') + '</tbody></table>'
+    : '<div class="empty" style="border:0"><strong>مفيش نتايج</strong>جرّب فلتر تاني أو امسح البحث.</div>';
+}
+
+/* ---------- شاشة السجل (بيانات السيرفر) ---------- */
+
+function renderLog() {
+  const log = state.log;
+  const keys = ['all', 'new', 'accepted', 'rejected', 'done', 'cancelled'];
+  const labels = { all: 'الكل', new: 'جديد', accepted: 'مقبول', rejected: 'مرفوض', done: 'تم', cancelled: 'ملغي' };
+
+  // شيبس الحالة (موبايل)
+  document.getElementById('logFiltersM').innerHTML = keys.map(k =>
+    '<button class="fchip' + (state.ui.logFilter === k ? ' on' : '') + '" data-action="log-filter" data-value="' + k + '">'
+    + labels[k] + '</button>'
+  ).join('');
+
+  // قوائم الفلاتر (ديسكتوب + موبايل)
+  const statusOpts = keys.map(k => [k, labels[k] + ' (' + (log.counts[k] || 0) + ')']);
+  const monthOpts = [['all', 'كل الشهور']].concat((log.months || []).map(mo =>
+    [mo, AR_MONTHS[Number(mo.slice(5, 7)) - 1] + ' ' + mo.slice(0, 4)]));
+  const memberOpts = [['all', 'كل الفريق']].concat((log.members || []).map(u => [u.id, u.name]));
+
+  ['logStatusSel', 'logStatusSelM'].forEach(id => fillSelect(id, statusOpts, state.ui.logFilter));
+  ['logMonthSel', 'logMonthSelM'].forEach(id => fillSelect(id, monthOpts, state.ui.logMonth));
+  ['logMemberSel', 'logMemberSelM'].forEach(id => fillSelect(id, memberOpts, state.ui.logMember));
+
+  // تجميع الموبايل حسب اليوم
+  const groups = {};
+  log.items.forEach(m => { (groups[m.date] = groups[m.date] || []).push(m); });
+  document.getElementById('logListM').innerHTML = log.items.length
+    ? Object.keys(groups).sort().reverse().map(day =>
+      '<div class="day-label">' + dayLabel(day) + '</div>'
+      + '<div class="cards">' + groups[day].map(m => cardHTML(m, 'log')).join('') + '</div>'
+    ).join('')
+    : '<div class="empty" style="margin-top:16px"><strong>مفيش اجتماعات في الفلتر ده</strong>جرّب فلتر تاني.</div>';
+
+  const pagerM = document.getElementById('logPagerM');
+  if (pagerM) {
+    pagerM.innerHTML = log.pages > 1
+      ? '<div class="pager"><span>صفحة ' + log.page + ' من ' + log.pages + '</span>'
+        + '<span class="pages">' + pagerHTML(log.page, log.pages) + '</span></div>'
+      : '';
+  }
+
+  // جدول الديسكتوب + الترقيم
+  document.getElementById('logTableWrap').innerHTML = log.items.length
+    ? '<table class="table"><thead><tr>'
+    + '<th>العميل / الشركة</th><th>الموبايل</th><th>الموعد</th><th>سجّله</th>'
+    + '<th>قرار السيلز</th><th>الحالة</th><th>السيلز</th><th>ملاحظة / سبب الرفض</th>'
+    + (isAdmin() ? '<th></th>' : '')
+    + '</tr></thead><tbody>' + log.items.map(logRowHTML).join('') + '</tbody></table>'
+    + '<div class="pager">'
+    + '<span>عرض ' + ((log.page - 1) * log.pageSize + 1) + '-' + Math.min(log.page * log.pageSize, log.total)
+    + ' من ' + log.total + ' ميتنج</span>'
+    + '<span class="pages">' + pagerHTML(log.page, log.pages) + '</span>'
+    + '</div>'
+    : '<div class="empty" style="border:0"><strong>مفيش اجتماعات في الفلتر ده</strong>جرّب فلتر تاني أو امسح البحث.</div>';
+}
+
+/* ---------- شاشة الفريق ---------- */
+
+function renderTeam() {
+  const people = state.team || [];
+  document.getElementById('teamList').innerHTML = '<div class="panel">'
+    + (people.length ? people.map(p => '<div class="team-row">'
+      + '<div class="avatar sm">' + initials(p.name) + '</div>'
+      + '<div style="flex:1"><div class="s-t">' + esc(p.name) + (p.isActive ? '' : ' · موقوف') + '</div>'
+      + '<div class="s-d">' + roleLabel(p.role) + ' · سجّل ' + p.logged + ' · قرر ' + p.decided
+      + (p.decided ? ' · نفّذ ' + p.done : '') + '</div></div>'
+      + '</div>').join('') : '<div class="s-d">مفيش بيانات لسه.</div>')
+    + '</div>';
+}
+
+/* ---------- شاشة المستخدمين (أدمن) ---------- */
+
+// شيبس حالة الحساب
+function userStatusChip(status) {
+  const map = {
+    pending: { label: 'بانتظار الموافقة', cls: 'new' },
+    approved: { label: 'مقبول', cls: 'accepted' },
+    rejected: { label: 'مرفوض', cls: 'rejected' }
+  };
+  const s = map[status] || map.pending;
+  return '<span class="chip chip--' + s.cls + '">' + s.label + '</span>';
+}
+
+// كل الطلبات المستنية قرار (سواء مربوطة باسم في القائمة أو طلب جديد)
+function pendingRequests() {
+  const fromUsers = (state.users || []).filter(u => u.status === 'pending');
+  const fromRoster = (state.roster || []).filter(u => u.status === 'pending');
+  return fromUsers.concat(fromRoster);
+}
+
+function renderAdmin() {
+  const newcomers = state.users || [];                 // طلبات جديدة + ناس دخلوا
+  const roster = state.roster || [];                   // قائمة الفريق المتوقع
+  const newRequests = newcomers.filter(u => u.status === 'pending');
+
+  /* ---------- ١) طلبات جديدة (مش على قائمة الفريق) ---------- */
+  const pendingBox = document.getElementById('adminPending');
+  if (pendingBox) {
+    pendingBox.hidden = newRequests.length === 0;
+    pendingBox.innerHTML =
+      '<div class="pending-head"><h3>طلبات جديدة</h3>'
+      + '<span class="count">' + newRequests.length + '</span></div>'
+      + (newRequests.length ? newRequests.map(u => {
+        // لو اسم جوجل فيه اسم من القائمة، بنختاره تلقائيًا (تسهيل على الأدمن)
+        const invited = roster.filter(r => r.status === 'invited');
+        const guess = invited.find(r => nameLooksSame(r.name, u.name));
+        const options = '<option value="">من غير ربط (اسم جديد)</option>'
+          + invited.map(r =>
+            '<option value="' + r.id + '"' + (guess && guess.id === r.id ? ' selected' : '') + '>'
+            + esc(r.name) + ' — ' + roleLabel(r.role) + '</option>'
+          ).join('');
+
+        return '<div class="team-row" style="flex-wrap:wrap;gap:8px">'
+          + '<div class="avatar sm">' + initials(u.name) + '</div>'
+          + '<div style="flex:1;min-width:130px">'
+          + '<div class="s-t">' + esc(u.name) + '</div>'
+          + '<div class="s-d"><bdi dir="ltr">' + esc(u.email || '—') + '</bdi> · طلب انضمام</div>'
+          + '</div>'
+          + '<select class="sel" data-role-link data-id="' + u.id + '" style="width:auto;min-width:150px;height:34px;font-size:12px;padding:0 8px">'
+          + options + '</select>'
+          + '<button class="btn btn-accept btn-xs" data-action="user-approve" data-id="' + u.id + '">موافقة</button>'
+          + '<button class="btn btn-reject btn-xs" data-action="user-reject" data-id="' + u.id + '">رفض</button>'
+          + '</div>';
+      }).join('') : '<div class="s-d">مفيش طلبات جديدة.</div>');
+  }
+
+  /* ---------- ٢) قائمة الفريق المتوقع، مقسومة حسب الدور ---------- */
+  const rosterBox = document.getElementById('adminRoster');
+  if (rosterBox) {
+    const groups = ['telesales', 'sales'].map(role => {
+      const people = roster.filter(r => r.role === role);
+      if (!people.length) return '';
+
+      const rows = people.map(r => {
+        const invited = r.status === 'invited';
+        const pending = r.status === 'pending';
+
+        const roleOpts = ['telesales', 'sales'].map(x =>
+          '<option value="' + x + '"' + (r.role === x ? ' selected' : '') + '>' + roleLabel(x) + '</option>'
+        ).join('');
+
+        return '<div class="team-row" style="flex-wrap:wrap;gap:8px">'
+          + '<div class="avatar sm">' + initials(r.name) + '</div>'
+          + '<div style="flex:1;min-width:120px">'
+          + '<div class="s-t">' + esc(r.name) + '</div>'
+          + '<div class="s-d">' + (r.email ? '<bdi dir="ltr">' + esc(r.email) + '</bdi>' : 'لم يسجّل بعد') + '</div>'
+          + '</div>'
+          + (invited
+            ? '<span class="chip chip--new">لم يسجّل بعد</span>'
+              + '<button class="btn btn-ghost btn-xs" data-action="roster-remove" data-id="' + r.id + '">مسح</button>'
+            : userStatusChip(r.status))
+          + (pending
+            ? '<button class="btn btn-accept btn-xs" data-action="user-approve" data-id="' + r.id + '">موافقة</button>'
+              + '<button class="btn btn-reject btn-xs" data-action="user-reject" data-id="' + r.id + '">رفض</button>'
+              + '<button class="btn btn-ghost btn-xs" data-action="roster-release" data-id="' + r.id + '">مش هو</button>'
+            : '')
+          + (!invited && !pending
+            ? '<select class="sel" data-action="user-role" data-id="' + r.id + '" style="width:auto;min-width:96px;height:32px;font-size:12px;padding:0 8px">' + roleOpts + '</select>'
+              + '<button class="btn btn-ghost btn-xs" data-action="user-toggle" data-id="' + r.id + '">'
+              + (r.isActive ? 'إيقاف' : 'تشغيل') + '</button>'
+            : '')
+          + '</div>';
+      }).join('');
+
+      return '<div class="section-label" style="margin-top:14px">' + roleLabel(role) + '</div>' + rows;
+    }).join('');
+
+    rosterBox.innerHTML = '<h3>قائمة الفريق المتوقع</h3>'
+      + '<div class="s-d" style="margin-bottom:4px">أسماء الفريق المتوقع: تقدر تضيف حد بنفسك بالاسم والدور. أول ما يدخل بجوجل، اسمه هنا بياخد إيميله بعد موافقتك.</div>'
+      + (groups || '<div class="s-d">مفيش أسماء في القائمة.</div>')
+      + '<div class="team-row" style="gap:8px;flex-wrap:wrap;margin-top:12px">'
+      + '<input class="input" id="rosterName" type="text" placeholder="اسم الشخص" style="flex:1;min-width:120px;height:38px;min-height:38px;font-size:13px">'
+      + '<select class="sel" id="rosterRole" style="width:auto;height:38px;font-size:12px">'
+      + '<option value="telesales">تيلي سيلز</option><option value="sales">سيلز</option></select>'
+      + '<button class="btn btn-ghost btn-xs" data-action="roster-add" style="height:38px">إضافة مستخدم</button>'
+      + '</div>';
+  }
+
+  /* ---------- ٣) ناس دخلوا من غير ما يكونوا على القائمة ---------- */
+  const box = document.getElementById('adminUsers');
+  if (!box) return;
+
+  const others = newcomers.filter(u => u.status !== 'pending');
+  const rows = others.map(u => {
+    const me = u.id === state.user.id;
+    const roleOpts = ['telesales', 'sales', 'admin'].map(r =>
+      '<option value="' + r + '"' + (u.role === r ? ' selected' : '') + '>' + roleLabel(r) + '</option>'
+    ).join('');
+
+    return '<div class="team-row" style="flex-wrap:wrap;gap:8px">'
+      + '<div class="avatar sm">' + initials(u.name) + '</div>'
+      + '<div style="flex:1;min-width:130px">'
+      + '<div class="s-t">' + esc(u.name) + (me ? ' <span class="who-sub">(انت)</span>' : '') + '</div>'
+      + '<div class="s-d"><bdi dir="ltr">' + esc(u.email || u.mobile || '—') + '</bdi> · '
+      + (u.isActive ? 'نشط' : 'موقوف') + '</div>'
+      + '</div>'
+      + userStatusChip(u.status)
+      + '<select class="sel" data-action="user-role" data-id="' + u.id + '" style="width:auto;min-width:104px;height:34px;font-size:12px;padding:0 8px"' + (me ? ' disabled' : '') + '>' + roleOpts + '</select>'
+      + '<button class="btn btn-ghost btn-xs" data-action="user-toggle" data-id="' + u.id + '"' + (me ? ' disabled' : '') + '>'
+      + (u.isActive ? 'إيقاف' : 'تشغيل') + '</button>'
+      + '</div>';
+  }).join('');
+
+  box.hidden = others.length === 0;
+  box.innerHTML = '<h3>حسابات خارج القائمة</h3>'
+    + (rows || '<div class="s-d">مفيش.</div>');
+}
+
+// مقارنة بسيطة بين اسم جوجل واسم القائمة (عشان نختار الربط تلقائيًا)
+function nameLooksSame(rosterName, googleName) {
+  const clean = t => String(t || '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').trim();
+  const a = clean(rosterName);
+  const b = clean(googleName);
+  if (!a || !b) return false;
+  return b === a || b.split(/\s+/).includes(a) || b.startsWith(a + ' ') || a.startsWith(b + ' ');
+}
+
+/* ---------- شاشة الإعدادات ---------- */
+function renderSettings() {
+  // بيانات المستخدم بتتملا في renderChrome
+}

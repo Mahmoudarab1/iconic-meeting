@@ -1,0 +1,824 @@
+/* =========================================================
+   التطبيق: الحالة + الدخول بجوجل + الأحداث + التشغيل
+   الترتيب: الحالة → أدوات صغيرة → الدخول وشاشة الانتظار
+            → تحميل البيانات → الأفعال → منتقي التاريخ والوقت
+            → شيت الرفض → الأحداث
+   ========================================================= */
+
+/* ---------- الحالة (كل حاجة الواجهة محتاجاها) ---------- */
+const state = {
+  user: null,          // المستخدم اللي داخل دلوقتي
+  meetings: [],        // الاجتماعات اللي هو مسموح له يشوفها
+  team: [],            // إحصائيات الفريق
+  users: [],           // المستخدمين (للأدمن)
+  roster: [],          // قائمة الفريق المتوقع (أسماء لسه مسجّلتش دخول)
+  salesReps: [],       // السيلز اللي يقدروا ياخدوا الميتنج (فورم ميتنج جديد)
+  ui: {                // حالة الواجهة (مش محفوظة)
+    view: 'telesales',
+    salesFilter: 'all',
+    logFilter: 'all',
+    logMonth: 'all',
+    logMember: 'all',
+    logPage: 1,
+    search: ''
+  },
+  log: { items: [], total: 0, page: 1, pages: 1, pageSize: 10, counts: {}, months: [], members: [] },
+  form: { client: '', phone: '', company: '', date: '', time: '', note: '', salesRep: '' },
+  reject: { id: null, reason: '', text: '' }
+};
+
+let calView = null;      // الشهر المعروض في التقويم
+let toastTimer = null;
+let searchTimer = null;
+let waitTimer = null;    // بيحدّث حالة الحساب اللي مستني الموافقة
+
+/* ---------- أدوات صغيرة ---------- */
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+}
+
+function setErr(id, msg) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (msg) { el.textContent = msg; el.hidden = false; } else { el.hidden = true; }
+}
+
+// أي خطأ من السيرفر: 401 = مفيش جلسة، 403 بكود = الحساب مش مسموح له
+function handleError(err) {
+  if (err && err.status === 401) {
+    showLogin();
+    return;
+  }
+  if (err && err.status === 403 && err.code) {
+    refreshSession();
+    return;
+  }
+  toast((err && err.message) || 'حصل خطأ، جرّب تاني');
+}
+
+// الشاشة الافتراضية حسب الدور
+function defaultView() {
+  return state.user && state.user.role === 'telesales' ? 'telesales' : 'sales';
+}
+
+/* ---------- شاشات الدخول ---------- */
+
+function hideScreens() {
+  document.getElementById('screen-login').classList.add('hidden');
+  document.getElementById('screen-wait').classList.add('hidden');
+}
+
+function stopWaiting() {
+  clearInterval(waitTimer);
+  waitTimer = null;
+}
+
+function showLogin() {
+  state.user = null;
+  stopWaiting();
+  document.getElementById('shell').classList.add('hidden');
+  hideScreens();
+  document.getElementById('screen-login').classList.remove('hidden');
+}
+
+// شاشة الانتظار: مستني موافقة / مرفوض / موقوف
+function showWait(user) {
+  state.user = null;
+  document.getElementById('shell').classList.add('hidden');
+  hideScreens();
+  document.getElementById('screen-wait').classList.remove('hidden');
+
+  const icon = document.getElementById('waitIcon');
+  const title = document.getElementById('waitTitle');
+  const text = document.getElementById('waitText');
+
+  if (user.status === 'rejected') {
+    icon.classList.add('bad');
+    title.textContent = 'طلب حسابك اترفض';
+    text.textContent = 'مش مسموح لك بالدخول للنظام دلوقتي. كلم أدمن النظام لو في حاجة اتغيرت.';
+  } else if (user.isActive === false) {
+    icon.classList.add('bad');
+    title.textContent = 'حسابك موقوف';
+    text.textContent = 'الحساب موجود بس موقوف حاليًا. كلم أدمن النظام عشان يتشغّل تاني.';
+  } else {
+    icon.classList.remove('bad');
+    title.textContent = 'حسابك في انتظار موافقة المدير';
+    text.textContent = 'طلبك وصل، وهتقدر تدخل أول ما المدير يوافق عليه.';
+  }
+
+  document.getElementById('waitAvatar').textContent = initials(user.name);
+  document.getElementById('waitName').textContent = user.name;
+  document.getElementById('waitEmail').textContent = user.email || '';
+
+  // كل ٢٠ ثانية بنسأل السيرفر لو الحساب اتوافق عليه
+  stopWaiting();
+  waitTimer = setInterval(() => refreshSession(true), 20000);
+}
+
+// بنسأل السيرفر: مين داخل وحالته إيه، وبعدين نعرض الشاشة المناسبة
+async function refreshSession(silent) {
+  try {
+    const res = await API.me();
+    const user = res.user;
+
+    if (!user) { showLogin(); return; }
+    if (user.status !== 'approved' || !user.isActive) { showWait(user); return; }
+
+    state.user = user;
+    stopWaiting();
+    await enterApp(silent);
+  } catch (err) {
+    if (!silent) toast('مش قادر أوصل للسيرفر، جرّب تاني');
+  }
+}
+
+async function doLogout() {
+  try { await API.logout(); } catch (e) { /* حتى لو فشل، بنرجع لشاشة الدخول */ }
+  showLogin();
+}
+
+async function enterApp(silent) {
+  hideScreens();
+  document.getElementById('shell').classList.remove('hidden');
+
+  state.ui.view = defaultView();
+  state.ui.salesFilter = 'all';
+  state.ui.logFilter = 'all';
+  state.ui.logMonth = 'all';
+  state.ui.logMember = 'all';
+  state.ui.logPage = 1;
+  state.ui.search = '';
+  document.getElementById('globalSearch').value = '';
+
+  await refreshAll();
+
+  // أول ما الأدمن يدخل وفيه طلبات انضمام، بنفتحله شاشة المستخدمين على طول
+  const pending = state.user.role === 'admin'
+    ? (state.users || []).filter(u => u.status === 'pending').length
+    : 0;
+
+  if (!silent && pending > 0) {
+    state.ui.view = 'admin';
+    renderAll();
+    toast('عندك ' + pending + ' طلب انضمام مستني موافقتك');
+    return;
+  }
+
+  if (!silent) {
+    toast('أهلاً ' + state.user.name + '، ' +
+      (state.user.role === 'telesales' ? 'دي اجتماعاتك' : 'دي الاجتماعات الواردة'));
+  }
+}
+
+/* ---------- تحميل البيانات ---------- */
+
+async function loadLog() {
+  state.log = await API.log({
+    status: state.ui.logFilter,
+    month: state.ui.logMonth,
+    member: state.ui.logMember,
+    q: state.ui.search,
+    page: state.ui.logPage,
+    pageSize: 10
+  });
+  state.ui.logPage = state.log.page;
+}
+
+// بنجيب كل حاجة محتاجينها مرة واحدة، وبعدين نرسم
+async function refreshAll() {
+  // قائمة السيلز محتاجها التيلي سيلز (فورم الميتنج) والأدمن (تصحيح السيلز بعدين)
+  const wantUsers = state.user.role === 'admin';
+  const wantReps = state.user.role === 'telesales' || state.user.role === 'admin';
+
+  const jobs = [API.meetings(), API.log({
+    status: state.ui.logFilter,
+    month: state.ui.logMonth,
+    member: state.ui.logMember,
+    q: state.ui.search,
+    page: state.ui.logPage,
+    pageSize: 10
+  }), API.team()];
+
+  if (wantUsers) jobs.push(API.users());
+  if (wantReps) jobs.push(API.salesReps());
+
+  const results = await Promise.all(jobs);
+
+  state.meetings = results[0].items;
+  state.log = results[1];
+  state.ui.logPage = state.log.page;
+  state.team = results[2].members;
+
+  let next = 3;
+  if (wantUsers) {
+    const usersRes = results[next++];
+    state.users = usersRes.users;
+    state.roster = usersRes.roster || [];
+  }
+  if (wantReps) state.salesReps = results[next++].reps || [];
+
+  renderAll();
+}
+
+/* ---------- التنقل ---------- */
+
+function go(view) {
+  if (view === 'home' || view === 'back') view = defaultView();
+  if (view === 'admin' && state.user.role !== 'admin') return;
+
+  state.ui.view = view;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+
+  if (view === 'log') {
+    loadLog().then(renderAll).catch(handleError);
+    return;
+  }
+  renderAll();
+}
+
+/* ---------- أفعال السيلز ---------- */
+
+async function acceptMeeting(id) {
+  try {
+    const res = await API.accept(id);
+    toast('تم قبول ميتنج ' + (res.meeting.company || res.meeting.client));
+    await refreshAll();
+  } catch (err) { handleError(err); }
+}
+
+async function markDone(id) {
+  try {
+    await API.done(id);
+    toast('تم تعليم الميتنج كـ «تم»');
+    await refreshAll();
+  } catch (err) { handleError(err); }
+}
+
+async function cancelMeeting(id) {
+  const m = state.meetings.find(x => x.id === id);
+  if (!m) return;
+  if (!confirm('تأكيد إلغاء ميتنج ' + (m.company || m.client) + '؟')) return;
+  try {
+    await API.cancel(id);
+    toast('تم إلغاء الميتنج');
+    await refreshAll();
+  } catch (err) { handleError(err); }
+}
+
+// حذف ميتنج (الأدمن بس)
+async function deleteMeeting(id) {
+  const m = state.meetings.find(x => x.id === id) || state.log.items.find(x => x.id === id);
+  if (!m) return;
+  if (!confirm('حذف ميتنج ' + (m.company || m.client) + ' نهائيًا؟ سجل تغييراته هيتمسح معاه.')) return;
+  try {
+    await API.deleteMeeting(id);
+    toast('تم حذف الميتنج');
+    await refreshAll();
+  } catch (err) { handleError(err); }
+}
+
+/* ---------- شيت الرفض ---------- */
+
+function openReject(id) {
+  const m = state.meetings.find(x => x.id === id);
+  if (!m) return;
+  state.reject = { id: id, reason: '', text: '' };
+  document.getElementById('sheetSub').innerHTML =
+    esc(m.company || m.client) + ' · ' + esc(m.client) + ' · <bdi>' + dayLabel(m.date) + '</bdi> · ' + timeHTML(m.time);
+  document.getElementById('rejectText').value = '';
+  document.getElementById('rejectErr').classList.add('hidden');
+  renderReasonChips();
+  document.getElementById('backdrop').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+}
+
+function renderReasonChips() {
+  document.getElementById('reasonChips').innerHTML = REASONS.map(r =>
+    '<button type="button" class="rchip' + (state.reject.reason === r ? ' on' : '') + '" data-reason="' + r + '">' + r + '</button>'
+  ).join('');
+}
+
+function closeReject() {
+  document.getElementById('backdrop').classList.add('hidden');
+  document.body.style.overflow = '';
+}
+
+async function confirmReject() {
+  const text = document.getElementById('rejectText').value.trim();
+  if (!state.reject.reason && !text) {
+    document.getElementById('rejectErr').classList.remove('hidden');
+    return;
+  }
+  try {
+    await API.reject(state.reject.id, { chip: state.reject.reason, text: text });
+    closeReject();
+    toast('تم رفض الميتنج');
+    await refreshAll();
+  } catch (err) { handleError(err); }
+}
+
+/* ---------- شاشة ميتنج جديد ---------- */
+
+function openNewForm() {
+  state.form = { client: '', phone: '', company: '', date: todayISO(), time: '', note: '', salesRep: '' };
+  document.getElementById('fClient').value = '';
+  document.getElementById('fPhone').value = '';
+  document.getElementById('fCompany').value = '';
+  document.getElementById('fNote').value = '';
+  document.getElementById('fSalesRep').value = '';
+  ['errClient', 'errPhone2', 'errDate', 'errTime'].forEach(id => setErr(id, ''));
+  document.getElementById('dateBtn').classList.remove('invalid');
+  document.getElementById('timeBtn').classList.remove('invalid');
+  syncFormPickers();
+  go('new');
+}
+
+function syncFormPickers() {
+  const dv = document.getElementById('dateVal');
+  if (state.form.date) {
+    const d = parseISO(state.form.date);
+    dv.textContent = d.getDate() + ' ' + AR_MONTHS[d.getMonth()];
+    dv.classList.remove('ph');
+  } else {
+    dv.textContent = 'اختار التاريخ';
+    dv.classList.add('ph');
+  }
+
+  const tv = document.getElementById('timeVal');
+  if (state.form.time) {
+    tv.innerHTML = timeHTML(state.form.time);
+    tv.classList.remove('ph');
+  } else {
+    tv.textContent = 'اختار الوقت';
+    tv.classList.add('ph');
+  }
+
+  document.getElementById('noteCount').textContent = document.getElementById('fNote').value.length;
+}
+
+function renderNewForm() {
+  syncFormPickers();
+  renderSalesRepSelect();
+}
+
+// قائمة السيلز في فورم الميتنج.
+// لو مفيش سيلز في النظام، الحقل بيتقفل ويظهر تنبيه بدل ما الفورم يبوظ.
+function renderSalesRepSelect() {
+  const el = document.getElementById('fSalesRep');
+  if (!el) return;
+
+  const reps = state.salesReps || [];
+  el.innerHTML = '<option value="">غير محدد</option>'
+    + reps.map(r => '<option value="' + r.id + '"'
+      + (String(state.form.salesRep) === String(r.id) ? ' selected' : '') + '>'
+      + esc(r.name) + '</option>').join('');
+  el.disabled = reps.length === 0;
+
+  const hint = document.getElementById('salesRepHint');
+  if (hint) {
+    hint.hidden = reps.length > 0;
+    hint.textContent = 'مفيش سيلز متاح دلوقتي — الأدمن يضيفه من شاشة المستخدمين.';
+  }
+}
+
+async function saveMeeting(e) {
+  e.preventDefault();
+
+  const client = document.getElementById('fClient').value.trim();
+  const phone = saudiMobile(document.getElementById('fPhone').value);   // الشكل الموحّد 9665xxxxxxxx
+  const company = document.getElementById('fCompany').value.trim();
+  const note = document.getElementById('fNote').value.trim();
+
+  let ok = true;
+  const fail = (errId, msg, inputId) => {
+    setErr(errId, msg);
+    if (inputId) document.getElementById(inputId).classList.add('invalid');
+    ok = false;
+  };
+
+  if (client.length < 2) fail('errClient', 'اكتب اسم العميل', 'fClient'); else setErr('errClient', '');
+  if (!phone) {
+    fail('errPhone2', digitsOnly(document.getElementById('fPhone').value)
+      ? 'اكتب رقم سعودي صحيح (مثال: 0512345678)'
+      : 'اكتب رقم الموبايل', 'fPhone');
+  } else setErr('errPhone2', '');
+  if (!state.form.date) { setErr('errDate', 'اختار تاريخ الميتنج'); document.getElementById('dateBtn').classList.add('invalid'); ok = false; } else setErr('errDate', '');
+  if (!state.form.time) { setErr('errTime', 'اختار وقت الميتنج'); document.getElementById('timeBtn').classList.add('invalid'); ok = false; } else setErr('errTime', '');
+
+  if (!ok) { toast('راجع البيانات الناقصة'); return; }
+
+  try {
+    const res = await API.createMeeting({
+      client: client,
+      phone: phone,
+      salesRepId: state.form.salesRep ? Number(state.form.salesRep) : null,
+      company: company,
+      date: state.form.date,
+      time: state.form.time,
+      note: note
+    });
+
+    state.ui.view = 'telesales';
+    await refreshAll();
+
+    // بنودي المستخدم على الكارت الجديد عشان يشوفه على طول
+    setTimeout(() => {
+      const card = document.querySelector('#telList .mcard[data-id="' + res.meeting.id + '"]');
+      if (card) {
+        card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        card.classList.add('flash');
+      }
+    }, 80);
+
+    toast('تم حفظ الميتنج، هيوصل للسيلز على طول');
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+/* ---------- شاشة المستخدمين (أدمن) ---------- */
+
+async function approveUser(id) {
+  // لو الأدمن اختار اسم من قائمة الفريق المتوقع، بنربط الحساب بيه
+  const link = document.querySelector('[data-role-link][data-id="' + id + '"]');
+  const rosterId = link && link.value ? Number(link.value) : null;
+
+  try {
+    const res = await API.approveUser(id, rosterId);
+    toast('تمت الموافقة على ' + res.user.name);
+    await refreshAll();
+  } catch (err) { handleError(err); }
+}
+
+async function rejectUser(id) {
+  const u = state.users.find(x => x.id === id);
+  if (!u) return;
+  if (!confirm('تأكيد رفض طلب ' + u.name + '؟ مش هيقدر يدخل النظام.')) return;
+  try {
+    await API.rejectUser(id);
+    toast('تم رفض الطلب');
+    await refreshAll();
+  } catch (err) { handleError(err); }
+}
+
+// فك ربط اسم بحساب جوجل غلط
+async function releaseClaim(id) {
+  const r = state.roster.find(x => x.id === id);
+  if (!r) return;
+  if (!confirm('فك ربط ' + r.name + ' بحساب ' + (r.email || '') + '؟ هيرجع «لم يسجّل بعد».')) return;
+  try {
+    await API.releaseClaim(id);
+    toast('تم فك الربط');
+    await refreshAll();
+  } catch (err) { handleError(err); }
+}
+
+// إضافة اسم لقائمة الفريق المتوقع
+async function addRosterEntry() {
+  const nameEl = document.getElementById('rosterName');
+  const roleEl = document.getElementById('rosterRole');
+  if (!nameEl || !roleEl) return;
+
+  const name = nameEl.value.trim();
+  if (name.length < 2) { toast('اكتب اسم الشخص'); return; }
+
+  try {
+    await API.addRoster(name, roleEl.value);
+    nameEl.value = '';
+    toast('تمت إضافة ' + name + ' للقائمة');
+    await refreshAll();
+  } catch (err) { handleError(err); }
+}
+
+// مسح اسم لسه مسجّلش دخول
+async function removeRoster(id) {
+  const u = state.roster.find(x => x.id === id);
+  if (!u) return;
+  if (!confirm('مسح اسم ' + u.name + ' من القائمة؟')) return;
+  try {
+    await API.removeRoster(id);
+    toast('تم المسح');
+    await refreshAll();
+  } catch (err) { handleError(err); }
+}
+
+// الأدمن بيصحّح السيلز المسؤول عن ميتنج بعد ما اتسجل
+async function changeSalesRep(id, value) {
+  try {
+    await API.setSalesRep(id, value ? Number(value) : null);
+    toast('تم تحديث السيلز المسؤول');
+    await refreshAll();
+  } catch (err) { handleError(err); }
+}
+
+async function changeUserRole(id, role) {
+  try {
+    await API.updateUser(id, { role: role });
+    toast('تم تغيير الدور');
+    await refreshAll();
+  } catch (err) { handleError(err); }
+}
+
+async function toggleUser(id) {
+  const u = state.users.find(x => x.id === id);
+  if (!u) return;
+  try {
+    await API.updateUser(id, { isActive: !u.isActive });
+    toast(u.isActive ? 'تم إيقاف الحساب' : 'تم تشغيل الحساب');
+    await refreshAll();
+  } catch (err) { handleError(err); }
+}
+
+/* ---------- منتقي التاريخ ---------- */
+
+function openCal() {
+  const base = state.form.date ? parseISO(state.form.date) : new Date();
+  calView = new Date(base.getFullYear(), base.getMonth(), 1);
+  renderCal();
+  const pop = document.getElementById('datePop');
+  document.getElementById('timePop').classList.add('hidden');
+  pop.classList.remove('hidden');
+  placePop(pop);
+}
+
+// لو المنتقي هيطلع برة الشاشة من تحت، بنفتحه فوق الحقل
+function placePop(pop) {
+  pop.classList.remove('up');
+  const r = pop.getBoundingClientRect();
+  if (r.bottom > window.innerHeight - 10) pop.classList.add('up');
+}
+
+function renderCal() {
+  const y = calView.getFullYear();
+  const mo = calView.getMonth();
+  const firstDow = new Date(y, mo, 1).getDay();
+  const offset = (firstDow + 1) % 7;              // الأسبوع بيبدأ السبت
+  const days = new Date(y, mo + 1, 0).getDate();
+
+  let cells = AR_DAYS_S.map(d => '<span class="dow">' + d + '</span>').join('');
+  for (let i = 0; i < offset; i++) cells += '<span></span>';
+
+  for (let d = 1; d <= days; d++) {
+    const iso = y + '-' + pad(mo + 1) + '-' + pad(d);
+    const cls = ['cal-day'];
+    if (iso === state.form.date) cls.push('sel');
+    else if (iso === todayISO()) cls.push('today');
+    cells += '<button type="button" class="' + cls.join(' ') + '" data-action="pick-day" data-iso="' + iso + '">' + d + '</button>';
+  }
+
+  document.getElementById('datePop').innerHTML =
+    '<div class="cal-head">'
+    + '<button type="button" data-action="cal-prev" aria-label="الشهر السابق">›</button>'
+    + '<strong>' + AR_MONTHS[mo] + ' ' + y + '</strong>'
+    + '<button type="button" data-action="cal-next" aria-label="الشهر الجاي">‹</button>'
+    + '</div><div class="cal-grid">' + cells + '</div>';
+}
+
+/* ---------- منتقي الوقت ---------- */
+
+function openTime() {
+  const cur = state.form.time || '14:30';
+  const p = cur.split(':').map(Number);
+  const h = p[0];
+  const mi = p[1] || 0;
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  const per = h < 12 ? 'ص' : 'م';
+
+  let hours = '';
+  for (let i = 1; i <= 12; i++) hours += '<option value="' + i + '"' + (i === h12 ? ' selected' : '') + '>' + i + '</option>';
+
+  let mins = '';
+  for (let i = 0; i < 60; i += 5) mins += '<option value="' + i + '"' + (i === mi ? ' selected' : '') + '>' + pad(i) + '</option>';
+
+  document.getElementById('timePop').innerHTML =
+    '<div class="time-pop">'
+    + '<select id="tpH" aria-label="الساعة">' + hours + '</select>'
+    + '<select id="tpM" aria-label="الدقيقة">' + mins + '</select>'
+    + '<select id="tpP" aria-label="صباحًا أو مساءً"><option value="ص"' + (per === 'ص' ? ' selected' : '') + '>ص</option>'
+    + '<option value="م"' + (per === 'م' ? ' selected' : '') + '>م</option></select>'
+    + '<button type="button" class="btn btn-primary" data-action="time-ok">تم</button>'
+    + '</div>';
+
+  const pop = document.getElementById('timePop');
+  document.getElementById('datePop').classList.add('hidden');
+  pop.classList.remove('hidden');
+  placePop(pop);
+}
+
+function readTimePop() {
+  const h12 = Number(document.getElementById('tpH').value);
+  const mi = Number(document.getElementById('tpM').value);
+  const per = document.getElementById('tpP').value;
+  let h = h12 % 12;
+  if (per === 'م') h += 12;
+  state.form.time = pad(h) + ':' + pad(mi);
+  syncFormPickers();
+}
+
+/* ---------- الأحداث ---------- */
+
+function bindEvents() {
+  // شاشة الانتظار
+  document.getElementById('waitRefresh').addEventListener('click', () => refreshSession(false));
+  document.getElementById('waitLogout').addEventListener('click', doLogout);
+
+  // التنقل والأفعال (تفويض على مستوى الصفحة)
+  document.addEventListener('click', e => {
+    const nav = e.target.closest('[data-nav]');
+    if (nav) {
+      go(nav.dataset.nav);
+      return;
+    }
+
+    const act = e.target.closest('[data-action]');
+    if (!act) return;
+    const id = Number(act.dataset.id);
+
+    switch (act.dataset.action) {
+      case 'accept': acceptMeeting(id); break;
+      case 'reject': openReject(id); break;
+      case 'done': markDone(id); break;
+      case 'cancel': cancelMeeting(id); break;
+      case 'delete-meeting': deleteMeeting(id); break;
+      case 'logout': doLogout(); break;
+      case 'user-approve': approveUser(id); break;
+      case 'user-reject': rejectUser(id); break;
+      case 'roster-add': addRosterEntry(); break;
+      case 'roster-remove': removeRoster(id); break;
+      case 'roster-release': releaseClaim(id); break;
+      case 'user-toggle': toggleUser(id); break;
+      case 'bell':
+        if (state.user.role === 'telesales') {
+          state.ui.logFilter = 'new';
+          state.ui.logPage = 1;
+          go('log');
+        } else {
+          go('sales');
+        }
+        break;
+      case 'sales-filter': state.ui.salesFilter = act.dataset.value; renderSales(); break;
+      case 'log-filter':
+        state.ui.logFilter = act.dataset.value;
+        state.ui.logPage = 1;
+        loadLog().then(renderAll).catch(handleError);
+        break;
+      case 'page':
+        state.ui.logPage = Number(act.dataset.value);
+        loadLog().then(renderAll).catch(handleError);
+        break;
+      case 'reject-close': closeReject(); break;
+      case 'reject-confirm': confirmReject(); break;
+      case 'pick-day':
+        state.form.date = act.dataset.iso;
+        document.getElementById('datePop').classList.add('hidden');
+        setErr('errDate', '');
+        document.getElementById('dateBtn').classList.remove('invalid');
+        syncFormPickers();
+        break;
+      case 'cal-prev': calView.setMonth(calView.getMonth() - 1); renderCal(); break;
+      case 'cal-next': calView.setMonth(calView.getMonth() + 1); renderCal(); break;
+      case 'time-ok':
+        readTimePop();
+        document.getElementById('timePop').classList.add('hidden');
+        setErr('errTime', '');
+        document.getElementById('timeBtn').classList.remove('invalid');
+        break;
+    }
+  });
+
+  // تغيير الدور من شاشة المستخدمين + تصحيح السيلز من شاشة السجل
+  document.addEventListener('change', e => {
+    const el = e.target;
+    if (!el.dataset) return;
+    if (el.dataset.action === 'user-role') {
+      changeUserRole(Number(el.dataset.id), el.value);
+    } else if (el.dataset.action === 'sales-rep') {
+      changeSalesRep(Number(el.dataset.id), el.value);
+    } else if (el.id === 'fSalesRep') {
+      state.form.salesRep = el.value;
+    }
+  });
+
+  // اختيار سبب الرفض
+  document.getElementById('reasonChips').addEventListener('click', e => {
+    const c = e.target.closest('.rchip');
+    if (!c) return;
+    state.reject.reason = state.reject.reason === c.dataset.reason ? '' : c.dataset.reason;
+    renderReasonChips();
+    document.getElementById('rejectErr').classList.add('hidden');
+  });
+
+  // قفل الشيت لو ضغط برة
+  document.getElementById('backdrop').addEventListener('click', e => {
+    if (e.target.id === 'backdrop') closeReject();
+  });
+
+  // منتقي الوقت: أي تغيير بيحدّث الوقت على طول
+  document.getElementById('timePop').addEventListener('change', () => {
+    if (document.getElementById('tpH')) readTimePop();
+  });
+
+  // فتح المنتقيات
+  document.getElementById('dateBtn').addEventListener('click', e => {
+    e.stopPropagation();
+    const p = document.getElementById('datePop');
+    if (p.classList.contains('hidden')) openCal(); else p.classList.add('hidden');
+  });
+  document.getElementById('timeBtn').addEventListener('click', e => {
+    e.stopPropagation();
+    const p = document.getElementById('timePop');
+    if (p.classList.contains('hidden')) openTime(); else p.classList.add('hidden');
+  });
+
+  // قفل المنتقي لو ضغطنا برة
+  document.addEventListener('click', e => {
+    if (!e.target.closest('.picker-wrap')) {
+      document.getElementById('datePop').classList.add('hidden');
+      document.getElementById('timePop').classList.add('hidden');
+    }
+  });
+
+  // أي كتابة في الحقل بتشيل رسالة الخطأ
+  [['fClient', 'errClient'], ['fPhone', 'errPhone2']].forEach(([f, e]) => {
+    const el = document.getElementById(f);
+    if (el) el.addEventListener('input', ev => {
+      ev.target.classList.remove('invalid');
+      setErr(e, '');
+    });
+  });
+
+  // تنسيق رقم الموبايل بعد الكتابة (051 234 5678)
+  document.getElementById('fPhone').addEventListener('blur', e => {
+    const d = digitsOnly(e.target.value);
+    if (d.length >= 9) e.target.value = fmtPhone(d);
+  });
+
+  // عدّاد الملاحظة
+  document.getElementById('fNote').addEventListener('input', e => {
+    document.getElementById('noteCount').textContent = e.target.value.length;
+  });
+
+  // حفظ الميتنج
+  document.getElementById('meetingForm').addEventListener('submit', saveMeeting);
+
+  // البحث (بيأثر على القوايم والسجل)
+  document.getElementById('globalSearch').addEventListener('input', e => {
+    state.ui.search = e.target.value;
+    state.ui.logPage = 1;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      if (state.ui.view === 'log') loadLog().then(renderAll).catch(handleError);
+      else renderCurrentView();
+    }, 250);
+  });
+
+  // فلاتر السجل
+  [['logStatusSel', 'logFilter'], ['logMonthSel', 'logMonth'], ['logMemberSel', 'logMember'],
+    ['logMonthSelM', 'logMonth'], ['logMemberSelM', 'logMember']].forEach(([id, key]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('change', ev => {
+      state.ui[key] = ev.target.value;
+      state.ui.logPage = 1;
+      loadLog().then(renderAll).catch(handleError);
+    });
+  });
+
+  // تصدير CSV
+  document.getElementById('exportBtn').addEventListener('click', () => {
+    window.location.href = API.exportUrl({
+      status: state.ui.logFilter,
+      month: state.ui.logMonth,
+      member: state.ui.logMember,
+      q: state.ui.search
+    });
+    toast('بيتم تصدير السجل...');
+  });
+}
+
+/* ---------- التشغيل ---------- */
+async function init() {
+  bindEvents();
+
+  // رسائل رجوع من جوجل (?auth=...)
+  const params = new URLSearchParams(window.location.search);
+  const auth = params.get('auth');
+  if (auth) {
+    window.history.replaceState({}, '', '/');
+    const messages = {
+      denied: 'لغيت الموافقة على حساب جوجل، تقدر تجرب تاني في أي وقت',
+      invalid: 'الدخول مش مكتمل، جرّب تاني',
+      failed: 'حصلت مشكلة مع جوجل، جرّب تاني'
+    };
+    if (messages[auth]) setTimeout(() => toast(messages[auth]), 400);
+  }
+
+  await refreshSession(true);
+}
+
+init();
