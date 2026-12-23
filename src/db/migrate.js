@@ -75,63 +75,72 @@ function addSalesRepColumn(db, dbPath) {
   return { migrated: true, backup: copy };
 }
 
-// أعمدة متابعة العميل على جدول الميتنجات — بتتضاف مرة واحدة بس
-function addFollowupColumns(db) {
-  if (!tableExists(db, 'meetings')) return false;
-  const cols = columnsOf(db, 'meetings');
-  if (cols.includes('followup_status')) return false;
+/* ---------- إضافة أعمدة ناقصة، عمود عمود ----------
+   القاعدة المهمة: بنفحص كل عمود لوحده ونضيف اللي ناقص بس.
+   لو فحصنا عمود واحد وسيبنا الباقي، أي قاعدة بيانات نص-مترقية
+   (زي اللي على السيرفر) هتفضل ناقصة للأبد والسيرفر بيقع.
+   الدالة آمنة تتشغل كل مرة: لو كل الأعمدة موجودة مش بتعمل حاجة. */
+function addMissingColumns(db, table, columns, label) {
+  if (!tableExists(db, table)) return false;
 
-  db.exec("ALTER TABLE meetings ADD COLUMN followup_status TEXT NOT NULL DEFAULT 'new'");
-  db.exec('ALTER TABLE meetings ADD COLUMN followup_at TEXT');
-  db.exec('ALTER TABLE meetings ADD COLUMN followup_by INTEGER REFERENCES users(id)');
-  console.log('[ترقية] بنضيف أعمدة متابعة العميل على الميتنجات.');
+  const cols = columnsOf(db, table);
+  const missing = columns.filter(c => !cols.includes(c.name));
+  if (!missing.length) return false;
+
+  missing.forEach(c => {
+    db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + c.name + ' ' + c.def);
+  });
+
+  console.log('[ترقية] ' + label + ': اتضاف ' + missing.map(c => c.name).join(', '));
   return true;
 }
 
-// بريف العميل (تقرير السيلز بعد الاجتماع)
-function addBriefColumn(db) {
-  if (!tableExists(db, 'meetings')) return false;
-  const cols = columnsOf(db, 'meetings');
-  if (cols.includes('brief')) return false;
+// أعمدة الميتنجات (متابعة العميل + البريفين + الاسم)
+const MEETING_COLUMNS = [
+  { name: 'followup_status', def: "TEXT NOT NULL DEFAULT 'new'" },
+  { name: 'followup_at', def: 'TEXT' },
+  { name: 'followup_by', def: 'INTEGER REFERENCES users(id)' },
+  { name: 'brief', def: "TEXT NOT NULL DEFAULT ''" },
+  { name: 'brief_at', def: 'TEXT' },
+  { name: 'brief_by', def: 'INTEGER REFERENCES users(id)' },
+  { name: 'tel_brief', def: "TEXT NOT NULL DEFAULT ''" },
+  { name: 'tel_brief_at', def: 'TEXT' },
+  { name: 'tel_brief_by', def: 'INTEGER REFERENCES users(id)' }
+];
 
-  db.exec("ALTER TABLE meetings ADD COLUMN tel_brief TEXT NOT NULL DEFAULT ''");
-  db.exec('ALTER TABLE meetings ADD COLUMN tel_brief_at TEXT');
-  db.exec('ALTER TABLE meetings ADD COLUMN tel_brief_by INTEGER REFERENCES users(id)');
-  db.exec("ALTER TABLE meetings ADD COLUMN brief TEXT NOT NULL DEFAULT ''");
-  db.exec('ALTER TABLE meetings ADD COLUMN brief_at TEXT');
-  db.exec('ALTER TABLE meetings ADD COLUMN brief_by INTEGER REFERENCES users(id)');
-  console.log('[ترقية] بنضيف بريف العميل على الميتنجات.');
-  return true;
-}
+// أعمدة المستخدمين (الاسم الإنجليزي + البروفايل + الصورة + الدور القديم)
+const USER_COLUMNS = [
+  { name: 'first_name', def: 'TEXT' },
+  { name: 'last_name', def: 'TEXT' },
+  { name: 'profile_done', def: 'INTEGER NOT NULL DEFAULT 0' },
+  { name: 'photo', def: 'TEXT' },
+  { name: 'prev_role', def: 'TEXT' }
+];
 
-// الاسم الإنجليزي + «البروفايل مكتمل»
-// كل الحسابات الموجودة بتتحسب مكتملة عشان محدش قديم يتسأل تاني عن الاسم والدور.
-function addProfileColumns(db) {
-  if (!tableExists(db, 'users')) return false;
-  const cols = columnsOf(db, 'users');
-  if (cols.includes('profile_done')) return false;
+// كل الأعمدة اللي اتضافت في النسخ اللي فاتت — بتتأكد كلها في كل تشغيل
+function addAllColumns(db) {
+  const addedMeetings = addMissingColumns(db, 'meetings', MEETING_COLUMNS, 'أعمدة الميتنجات');
 
-  db.exec('ALTER TABLE users ADD COLUMN first_name TEXT');
-  db.exec('ALTER TABLE users ADD COLUMN last_name TEXT');
-  db.exec('ALTER TABLE users ADD COLUMN profile_done INTEGER NOT NULL DEFAULT 0');
-  db.exec('ALTER TABLE users ADD COLUMN photo TEXT');
-  db.exec('ALTER TABLE users ADD COLUMN prev_role TEXT');
-  db.exec('UPDATE users SET profile_done = 1');
-  console.log('[ترقية] بنضيف بيانات الاسم الإنجليزي — كل الحسابات الحالية اتعلّمت «مكتملة».');
-  return true;
+  const hadProfile = tableExists(db, 'users')
+    && columnsOf(db, 'users').includes('profile_done');
+  const addedUsers = addMissingColumns(db, 'users', USER_COLUMNS, 'أعمدة المستخدمين');
+
+  // أول مرة عمود «البروفايل مكتمل» بيتضاف: كل الحسابات الموجودة بتتحسب مكتملة
+  // عشان محدش قديم يتسأل تاني عن الاسم والدور.
+  if (addedUsers && !hadProfile) {
+    db.exec('UPDATE users SET profile_done = 1');
+    console.log('[ترقية] كل الحسابات الحالية اتعلّمت «البروفايل مكتمل».');
+  }
+
+  return addedMeetings || addedUsers;
 }
 
 function migrate(db, dbPath) {
   // ٠) عمود السيلز المسؤول (لأي قاعدة بيانات اشتغلت قبل التعديل ده)
   const column = addSalesRepColumn(db, dbPath);
 
-  // ٠-ب) أعمدة متابعة العميل (جدول الملفات نفسه بيتعمل من schema.sql)
-  addFollowupColumns(db);
-  // ٠-ج) بريف العميل + بريف التيلي سيلز
-  addBriefColumn(db);
-
-  // ٠-د) أعمدة الاسم الإنجليزي + «البروفايل مكتمل» (بعد أي إعادة بناء لجدول users)
-  addProfileColumns(db);
+  // ٠-ب) كل الأعمدة اللي اتضافت في النسخ اللي فاتت (بتتأكد عمود عمود)
+  addAllColumns(db);
 
   if (!tableExists(db, 'users')) return { migrated: column.migrated };
 
