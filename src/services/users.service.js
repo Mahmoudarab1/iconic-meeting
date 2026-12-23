@@ -19,6 +19,8 @@ function toPublic(row) {
     firstName: row.first_name || null,
     lastName: row.last_name || null,
     profileDone: !!row.profile_done,          // خلّص شاشة الاسم الإنجليزي والدور؟
+    photo: row.photo ? '/api/users/' + row.id + '/photo' : null,   // لينك الصورة (لو موجودة)
+    prevRole: row.prev_role || null,
     isActive: !!row.is_active,
     createdAt: row.created_at,
     decidedAt: row.decided_at
@@ -107,6 +109,23 @@ function completeProfile(userId, data) {
   `).run(data.firstName, data.lastName, fullName, data.role, now, userId);
 
   return findById(userId);
+}
+
+/* ---------- صورة المستخدم ----------
+   بنحفظ اسم الملف بس في الداتابيز، والملف نفسه في مجلد uploads. */
+function setPhoto(id, filename) {
+  const row = stmtById.get(id);
+  if (!row) throw new HttpError(404, 'المستخدم مش موجود');
+  db.prepare('UPDATE users SET photo = ?, updated_at = ? WHERE id = ?')
+    .run(filename, new Date().toISOString(), id);
+  return findById(id);
+}
+
+// بيانات صورة المستخدم (اسم الملف) أو null
+function photoFile(id) {
+  const row = stmtById.get(id);
+  if (!row || !row.photo) return null;
+  return { name: row.photo, owner: row.name };
 }
 
 function findOrCreateFromGoogle(profile) {
@@ -246,8 +265,16 @@ function updateUser(id, changes, adminId) {
     throw new HttpError(422, 'لازم يفضل أدمن واحد على الأقل في النظام');
   }
 
-  db.prepare('UPDATE users SET name = ?, role = ?, is_active = ?, updated_at = ? WHERE id = ?')
-    .run(name, role, isActive, new Date().toISOString(), id);
+  // لما حد يترقّى أدمن، بنحفظ دوره القديم عشان لو رجعناه يرجع لدوره مش لأي دور.
+  const prevRole = role === 'admin'
+    ? (row.role === 'admin' ? row.prev_role : row.role)
+    : null;
+  const finalRole = role !== 'admin' && row.role === 'admin'
+    ? (row.prev_role || 'sales')
+    : role;
+
+  db.prepare('UPDATE users SET name = ?, role = ?, prev_role = ?, is_active = ?, updated_at = ? WHERE id = ?')
+    .run(name, finalRole, prevRole, isActive, new Date().toISOString(), id);
 
   return toPublic(findById(id));
 }
@@ -326,6 +353,8 @@ module.exports = {
   removeRoster,
   findOrCreateFromGoogle,
   completeProfile,
+  setPhoto,
+  photoFile,
   approve,
   reject,
   updateUser,

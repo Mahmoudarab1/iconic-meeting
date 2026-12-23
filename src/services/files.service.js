@@ -182,7 +182,7 @@ function clients(user, statusFilter) {
   const rows = db.prepare(`
     SELECT m.id, m.client_name, m.company, m.client_mobile, m.meeting_date, m.meeting_time,
            m.status, m.followup_status, m.followup_at, m.created_by, m.sales_rep_id,
-           m.brief, m.brief_at,
+           m.brief, m.brief_at, m.tel_brief, m.tel_brief_at,
            c.name AS creator_name, s.name AS sales_rep_name,
            fb.name AS followup_by_name,
            (SELECT COUNT(*) FROM meeting_files f WHERE f.meeting_id = m.id) AS file_count,
@@ -207,7 +207,10 @@ function clients(user, statusFilter) {
     lastFileAt: r.last_file_at,
     createdBy: { id: r.created_by, name: r.creator_name },
     salesRep: r.sales_rep_id ? { id: r.sales_rep_id, name: r.sales_rep_name } : null,
-    brief: { text: r.brief || '', at: r.brief_at || null },
+    briefs: {
+      sales: { text: r.brief || '', at: r.brief_at || null },
+      telesales: { text: r.tel_brief || '', at: r.tel_brief_at || null }
+    },
     followup: {
       status: r.followup_status || 'new',
       at: r.followup_at,

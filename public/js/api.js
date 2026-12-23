@@ -72,7 +72,13 @@ const API = {
   done: id => apiFetch('/api/meetings/' + id + '/done', { method: 'POST' }),
   cancel: id => apiFetch('/api/meetings/' + id + '/cancel', { method: 'POST' }),
   deleteMeeting: id => apiFetch('/api/meetings/' + id, { method: 'DELETE' }),
-  saveBrief: (id, text) => apiFetch('/api/meetings/' + id + '/brief', { method: 'PATCH', body: { text } }),
+  saveBrief: (id, text, kind) => apiFetch('/api/meetings/' + id + '/brief', { method: 'PATCH', body: { text, kind } }),
+  updateMeeting: (id, data) => apiFetch('/api/meetings/' + id, { method: 'PATCH', body: data }),
+  uploadPhoto: (id, file) => {
+    const fd = new FormData();
+    fd.append('photo', file);
+    return apiUpload('/api/users/' + id + '/photo', fd);
+  },
 
   /* --- ملفات العملاء (PDF) + المتابعة --- */
   clients: status => apiFetch('/api/clients' + (status && status !== 'all' ? '?status=' + encodeURIComponent(status) : '')),

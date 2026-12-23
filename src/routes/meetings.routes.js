@@ -112,10 +112,19 @@ router.patch('/:id/followup', requirePermission('client:followup'), (req, res, n
   } catch (err) { next(err); }
 });
 
+// PATCH /api/meetings/:id — تعديل الميتنج (اللي سجّله أو الأدمن، ولسه «جديد»)
+router.patch('/:id', (req, res, next) => {
+  try {
+    const data = validate.newMeeting(req.body || {});
+    res.json({ meeting: meetings.updateMeeting(req.user, Number(req.params.id), data) });
+  } catch (err) { next(err); }
+});
+
 // PATCH /api/meetings/:id/brief — بريف العميل (السيلز المسؤول أو الأدمن)
 router.patch('/:id/brief', requirePermission('meeting:brief'), (req, res, next) => {
   try {
-    const meeting = meetings.saveBrief(req.user, Number(req.params.id), (req.body || {}).text);
+    const body = req.body || {};
+    const meeting = meetings.saveBrief(req.user, Number(req.params.id), body.text, body.kind);
     res.json({ meeting });
   } catch (err) { next(err); }
 });

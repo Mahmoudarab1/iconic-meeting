@@ -706,3 +706,34 @@ textarea.input{height:auto;padding:12px 14px;line-height:1.7;resize:none}
 .extra-row .brief{margin-top:0;border-top:0;padding-top:0}
 .extra-row .files{border-top:0;padding-top:6px}
 .brief-actions .btn{width:auto;padding:0 22px}
+
+/* =========================================================
+   15) بوكس الـPDF + البريفين + فواصل + صورة المستخدم
+   ========================================================= */
+
+/* بوكس ملفات الـPDF: واضح ومفصول */
+.pdf-box{margin-top:12px;border:1px solid #2A2533;border-radius:14px;background:#0E0B10;padding:10px 12px}
+.pdf-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pdf-title{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:#CFC9D6}
+.pdf-title svg{color:#FF7C80}
+.pdf-count{background:#221E29;color:#CFC9D6;border-radius:999px;padding:1px 7px;font-size:10.5px;font-weight:700}
+.pdf-add{height:28px;display:inline-flex;align-items:center;gap:4px}
+.pdf-list{margin-top:6px}
+.pdf-empty{margin-top:8px;border:1px dashed #322C3C;border-radius:10px;padding:10px;text-align:center;
+  font-size:11.5px;color:#6E6875}
+
+/* البريفين */
+.brief{border:1px solid #2A2533;border-radius:14px;background:#0E0B10;padding:10px 12px;margin-top:10px}
+.brief--sales{border-inline-start:3px solid #6C63FF}
+.brief--telesales{border-inline-start:3px solid #B711FB}
+.brief-title{font-size:12px;font-weight:700;color:#CFC9D6}
+.brief .brief-input{margin-top:6px}
+.brief .brief-text{margin-top:6px;border:0;background:transparent;padding:0}
+
+/* فاصل بين المجموعات في قائمة العملاء */
+.group-divider{display:flex;align-items:center;gap:10px;margin:18px 0 10px;color:#8E8899;font-size:12px}
+.group-divider::after{content:"";flex:1;height:1px;background:#2A2533}
+.gd-count{background:#221E29;border-radius:999px;padding:1px 8px;font-size:10.5px}
+
+/* صورة المستخدم في الأفاتار */
+.avatar{background-size:cover;background-position:center;overflow:hidden}

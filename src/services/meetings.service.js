@@ -17,7 +17,10 @@ const SELECT_BASE = `
          a.name AS accepter_name,
          s.name AS sales_rep_name,
          fb.name AS followup_by_name,
-         b.name AS brief_by_name
+         b.name AS brief_by_name,
+         tb.name AS tel_brief_by_name,
+         c.photo AS creator_photo,
+         s.photo AS sales_photo
   FROM meetings m
   JOIN users c      ON c.id = m.created_by
   LEFT JOIN users d ON d.id = m.decided_by
@@ -25,6 +28,7 @@ const SELECT_BASE = `
   LEFT JOIN users s ON s.id = m.sales_rep_id
   LEFT JOIN users fb ON fb.id = m.followup_by
   LEFT JOIN users b ON b.id = m.brief_by
+  LEFT JOIN users tb ON tb.id = m.tel_brief_by
 `;
 
 // تحويل صف قاعدة البيانات للشكل اللي الواجهة بتستخدمه
@@ -40,9 +44,15 @@ function toApi(row) {
     note: row.note,
     status: row.status,
     salesRep: row.sales_rep_id && row.sales_rep_name
-      ? { id: row.sales_rep_id, name: row.sales_rep_name }
+      ? {
+        id: row.sales_rep_id, name: row.sales_rep_name,
+        photo: row.sales_photo ? '/api/users/' + row.sales_rep_id + '/photo' : null
+      }
       : null,
-    createdBy: { id: row.created_by, name: row.creator_name, role: row.creator_role },
+    createdBy: {
+      id: row.created_by, name: row.creator_name, role: row.creator_role,
+      photo: row.creator_photo ? '/api/users/' + row.created_by + '/photo' : null
+    },
     createdAt: row.created_at,
     acceptedBy: row.accepted_by ? { id: row.accepted_by, name: row.accepter_name } : null,
     acceptedAt: row.accepted_at,
@@ -50,11 +60,18 @@ function toApi(row) {
       ? { id: row.decided_by, name: row.decider_name, role: row.decider_role }
       : null,
     decidedAt: row.decided_at,
-    // بريف العميل: التقرير اللي بيكتبه السيلز بعد الاجتماع
-    brief: {
-      text: row.brief || '',
-      at: row.brief_at || null,
-      by: row.brief_by ? { id: row.brief_by, name: row.brief_by_name || '' } : null
+    // البريفين: بريف السيلز + بريف التيلي سيلز (كل واحد بيكتب بتاعه)
+    briefs: {
+      sales: {
+        text: row.brief || '',
+        at: row.brief_at || null,
+        by: row.brief_by ? { id: row.brief_by, name: row.brief_by_name || '' } : null
+      },
+      telesales: {
+        text: row.tel_brief || '',
+        at: row.tel_brief_at || null,
+        by: row.tel_brief_by ? { id: row.tel_brief_by, name: row.tel_brief_by_name || '' } : null
+      }
     },
     // حالة متابعة العميل (بتتغير من تبويب «العملاء»)
     followup: {
@@ -147,10 +164,36 @@ function create(user, data) {
   return createMeeting(user, data);
 }
 
+/* ---------- تعديل الميتنج ----------
+   اللي سجّله (أو الأدمن) يقدر يعدّل بياناته طالما لسه «جديد» ومحدش قرر فيه. */
+function updateMeeting(user, id, data) {
+  const row = db.prepare('SELECT * FROM meetings WHERE id = ?').get(id);
+  if (!row) throw new HttpError(404, 'الميتنج مش موجود');
+
+  if (user.role !== 'admin' && row.created_by !== user.id) {
+    throw new HttpError(403, 'الميتنج ده مش بتاعك');
+  }
+  if (row.status !== 'new') {
+    throw new HttpError(422, 'الميتنج اتقرر خلاص، مش ممكن يتعدل. كلم الأدمن.');
+  }
+
+  const ts = now();
+  db.prepare(`
+    UPDATE meetings
+       SET client_name = ?, client_mobile = ?, company = ?, meeting_date = ?, meeting_time = ?,
+           note = ?, sales_rep_id = ?, updated_at = ?
+     WHERE id = ?
+  `).run(data.client, data.phone, data.company, data.date, data.time, data.note,
+    checkSalesRep(data.salesRepId), ts, id);
+
+  addHistory(id, row.status, row.status, 'edit', user, null);
+  return toApi(db.prepare(SELECT_BASE + ' WHERE m.id = ?').get(id));
+}
+
 /* ---------- بريف العميل ----------
    السيلز المسؤول (أو الأدمن) بيكتب اللي حصل في الاجتماع + النتيجة.
    ده اللي بيوضح «طلع إيه من الميتنج». */
-function saveBrief(user, id, text) {
+function saveBrief(user, id, text, kind) {
   const row = db.prepare('SELECT * FROM meetings WHERE id = ?').get(id);
   if (!row) throw new HttpError(404, 'الميتنج مش موجود');
 
@@ -159,17 +202,28 @@ function saveBrief(user, id, text) {
     throw new HttpError(422, 'البريف بيتكتب بعد ما تقبل الميتنج وتدخله');
   }
 
-  const isOwnerRep = user.role === 'sales' && row.sales_rep_id === user.id;
-  if (user.role !== 'admin' && !isOwnerRep) {
-    throw new HttpError(403, 'البريف بيكتبه السيلز المسؤول عن الميتنج أو الأدمن');
-  }
-
+  const which = kind === 'telesales' ? 'telesales' : 'sales';
   const brief = String(text || '').trim();
   if (brief.length > 2000) throw new HttpError(422, 'البريف طويل أوي (٢٠٠٠ حرف كحد أقصى)');
 
   const ts = now();
-  db.prepare('UPDATE meetings SET brief = ?, brief_at = ?, brief_by = ?, updated_at = ? WHERE id = ?')
-    .run(brief, ts, user.id, ts, id);
+
+  if (which === 'sales') {
+    // بريف السيلز: السيلز المسؤول عن الميتنج أو الأدمن
+    const isOwnerRep = user.role === 'sales' && row.sales_rep_id === user.id;
+    if (user.role !== 'admin' && !isOwnerRep) {
+      throw new HttpError(403, 'بريف السيلز بيكتبه السيلز المسؤول عن الميتنج أو الأدمن');
+    }
+    db.prepare('UPDATE meetings SET brief = ?, brief_at = ?, brief_by = ?, updated_at = ? WHERE id = ?')
+      .run(brief, ts, user.id, ts, id);
+  } else {
+    // بريف التيلي سيلز: اللي سجّل الميتنج أو الأدمن
+    if (user.role !== 'admin' && row.created_by !== user.id) {
+      throw new HttpError(403, 'بريف التيلي سيلز بيكتبه اللي سجّل الميتنج أو الأدمن');
+    }
+    db.prepare('UPDATE meetings SET tel_brief = ?, tel_brief_at = ?, tel_brief_by = ?, updated_at = ? WHERE id = ?')
+      .run(brief, ts, user.id, ts, id);
+  }
 
   return toApi(db.prepare(SELECT_BASE + ' WHERE m.id = ?').get(id));
 }
@@ -443,6 +497,7 @@ module.exports = {
   cancelMeeting,
   deleteMeeting,
   saveBrief,
+  updateMeeting,
   canSee,
   logQuery,
   logAll,

@@ -82,7 +82,9 @@ function cardHTML(m, mode) {
       : '<span class="who">بانتظار قرار السيلز</span>';
     // الإلغاء متاح لصاحب الميتنج طالما لسه ماتقررش
     if (m.status === 'new' && m.createdBy.id === state.user.id) {
-      foot += '<button class="btn btn-xs" data-action="cancel" data-id="' + m.id + '"'
+      foot += '<button class="btn btn-xs" data-action="edit-meeting" data-id="' + m.id + '"'
+        + ' style="background:none;border:0;color:#A9A3B0;padding:0;height:auto">تعديل</button>'
+        + '<button class="btn btn-xs" data-action="cancel" data-id="' + m.id + '"'
         + ' style="background:none;border:0;color:#6E6875;padding:0;height:auto">إلغاء الميتنج</button>';
     }
   } else if (mode === 'log') {
@@ -134,6 +136,15 @@ function cardHTML(m, mode) {
     + '</article>';
 }
 
+/* ---------- الأفاتار ----------
+   لو المستخدم عنده صورة بنعرضها، وإلا بنعرض أول حرفين من اسمه. */
+function avatarHTML(name, photo, cls) {
+  const style = photo
+    ? ' style="background-image:url(' + esc(photo) + ');background-size:cover;background-position:center;color:transparent"'
+    : '';
+  return '<div class="avatar ' + (cls || 'sm') + '"' + style + '>' + initials(name) + '</div>';
+}
+
 /* ---------- ملفات العميل (PDF) ---------- */
 
 // مين مسموح له يشوف ملفات الميتنج: الأدمن، اللي سجّله، والسيلز المسؤول عنه
@@ -168,58 +179,72 @@ function fileRowHTML(f) {
     + '</div>';
 }
 
-/* ---------- بريف العميل ----------
-   بيكتبه السيلز المسؤول بعد ما يخلص الاجتماع (أو الأدمن).
-   التانيين بيشوفوه للقراءة بس. */
-function canWriteBrief(m) {
+/* ---------- البريفين ----------
+   بريف السيلز (بعد الاجتماع) + بريف التيلي سيلز (اللي سجّل الميتنج).
+   كل واحد بيعدّل بتاعه، والتاني بيشوفه للقراءة بس، والأدمن بيعدّل الاتنين. */
+function briefOwner(kind, m) {
   const u = state.user;
   if (!u) return false;
   if (u.role === 'admin') return true;
-  return u.role === 'sales' && m.salesRep && m.salesRep.id === u.id;
+  if (kind === 'sales') return u.role === 'sales' && m.salesRep && m.salesRep.id === u.id;
+  return u.id === m.createdBy.id;                    // التيلي سيلز اللي سجّله
 }
 
-function briefHTML(m) {
-  const brief = (m.brief && m.brief.text) || '';
-  const canWrite = canWriteBrief(m);
-  // السيلز بيكتب البريف بعد قبول الميتنج (يعني بعد ما دخل الاجتماع)
-  const editable = canWrite && (m.status === 'accepted' || m.status === 'done');
+function oneBriefHTML(m, kind) {
+  const data = (m.briefs && m.briefs[kind]) || { text: '', at: null, by: null };
+  const text = data.text || '';
+  const owner = briefOwner(kind, m);
+  // البريف بيتفتح بعد ما الميتنج يتقبل
+  const open = m.status === 'accepted' || m.status === 'done';
+  const editable = owner && open;
 
-  if (!brief && !editable) return '';
+  if (!text && !editable) return '';
 
-  const meta = brief && m.brief && m.brief.at
-    ? '<span class="file-meta">' + esc((m.brief.by && m.brief.by.name) || '') + ' · ' + stampHTML(m.brief.at) + '</span>'
+  const title = kind === 'sales' ? 'بريف السيلز' : 'بريف التيلي سيلز';
+  const meta = text && data.at
+    ? '<span class="file-meta">' + esc((data.by && data.by.name) || '') + ' · ' + stampHTML(data.at) + '</span>'
     : '';
 
   let body = '';
   if (editable) {
-    body = '<textarea class="input brief-input" id="brief-' + m.id + '" rows="3" maxlength="2000"'
+    body = '<textarea class="input brief-input" id="brief-' + kind + '-' + m.id + '" rows="3" maxlength="2000"'
       + ' placeholder="اكتب اللي حصل في الاجتماع، طلب العميل، والخطوة الجاية">'
-      + esc(brief) + '</textarea>'
+      + esc(text) + '</textarea>'
       + '<div class="brief-actions">'
-      + '<button class="btn btn-primary btn-xs" data-action="save-brief" data-id="' + m.id + '">حفظ البريف</button>'
+      + '<button class="btn btn-primary btn-xs" data-action="save-brief" data-kind="' + kind + '" data-id="' + m.id + '">حفظ</button>'
       + '</div>';
-  } else if (brief) {
-    body = '<div class="brief-text">' + esc(brief) + '</div>';
   } else {
-    return '';
+    body = '<div class="brief-text">' + esc(text) + '</div>';
   }
 
-  return '<div class="brief">'
-    + '<div class="brief-head"><span class="files-title">بريف العميل</span>' + meta + '</div>'
+  return '<div class="brief brief--' + kind + '">'
+    + '<div class="brief-head"><span class="brief-title">' + title + '</span>' + meta + '</div>'
     + body
     + '</div>';
 }
 
-// بلوك الملفات اللي بيظهر تحت كارت الميتنج
+function briefHTML(m) {
+  return oneBriefHTML(m, 'sales') + oneBriefHTML(m, 'telesales');
+}
+
+// بلوك الملفات: بوكس واضح بعنوان وعدد وزرار إرفاق
 function filesBlockHTML(m) {
   if (!canSeeFiles(m)) return '';
   const list = m.files || [];
-  return '<div class="files">'
-    + '<div class="files-head">'
-    + '<span class="files-title">ملفات العميل (PDF)</span>'
-    + '<button class="btn btn-ghost btn-xs" data-action="file-upload" data-id="' + m.id + '" style="height:28px">+ رفع PDF</button>'
+  return '<div class="pdf-box">'
+    + '<div class="pdf-head">'
+    + '<span class="pdf-title">'
+    + '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5z"/><path d="M14 3.5v5h5"/></svg>'
+    + 'ملفات الـPDF'
+    + (list.length ? '<span class="pdf-count">' + list.length + '</span>' : '')
+    + '</span>'
+    + '<button class="btn btn-ghost btn-xs pdf-add" data-action="file-upload" data-id="' + m.id + '">'
+    + '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>'
+    + 'إرفاق PDF</button>'
     + '</div>'
-    + (list.length ? list.map(fileRowHTML).join('') : '<div class="files-empty">مفيش ملفات لسه.</div>')
+    + (list.length
+      ? '<div class="pdf-list">' + list.map(fileRowHTML).join('') + '</div>'
+      : '<div class="pdf-empty">مفيش ملفات لسه — اضغط «إرفاق PDF» وارفع ملف العميل</div>')
     + '</div>';
 }
 
@@ -238,7 +263,7 @@ function salesRowHTML(m) {
     + '<td><div class="t-company">' + esc(m.company || m.client) + '</div><div class="t-client">' + esc(m.client) + '</div></td>'
     + '<td class="t-num">' + phoneHTML(m.phone) + '</td>'
     + '<td><div>' + dayLabel(m.date) + '</div><div class="t-sub">' + timeHTML(m.time) + '</div></td>'
-    + '<td><div class="who-cell"><div class="avatar sm">' + initials(m.createdBy.name) + '</div>'
+    + '<td><div class="who-cell">' + avatarHTML(m.createdBy.name, m.createdBy.photo) + '</div>'
     + '<div><div class="who-txt">' + esc(m.createdBy.name) + '</div><div class="who-sub">' + stampHTML(m.createdAt) + '</div></div></div></td>'
     + '<td>' + (m.salesRep ? esc(m.salesRep.name) : '—') + '</td>'
     + '<td>' + statusChip(m.status) + '</td>'
@@ -274,7 +299,7 @@ function logRowHTML(m) {
     + '<td><div class="t-company">' + esc(m.company || m.client) + '</div><div class="t-client">' + esc(m.client) + '</div></td>'
     + '<td class="t-num">' + phoneHTML(m.phone) + '</td>'
     + '<td><div>' + dayLabel(m.date) + '</div><div class="t-sub">' + timeHTML(m.time) + '</div></td>'
-    + '<td><div class="who-cell"><div class="avatar sm">' + initials(m.createdBy.name) + '</div>'
+    + '<td><div class="who-cell">' + avatarHTML(m.createdBy.name, m.createdBy.photo) + '</div>'
     + '<div><div class="who-txt">' + esc(m.createdBy.name) + '</div><div class="who-sub">' + stampHTML(m.createdAt) + '</div></div></div></td>'
     + '<td>' + decider + '</td>'
     + '<td>' + statusChip(m.status) + '</td>'
@@ -334,7 +359,18 @@ function renderChrome() {
   document.getElementById('sbRole').textContent = role;
   ['sbAvatar', 'tbAvatar', 'telAvatar', 'setAvatar'].forEach(id => {
     const el = document.getElementById(id);
-    if (el) el.textContent = ini;
+    if (!el) return;
+    el.textContent = ini;
+    // لو المستخدم عنده صورة، بنعرضها بدل الحروف
+    if (u.photo) {
+      el.style.backgroundImage = 'url(' + u.photo + ')';
+      el.style.backgroundSize = 'cover';
+      el.style.backgroundPosition = 'center';
+      el.style.color = 'transparent';
+    } else {
+      el.style.backgroundImage = '';
+      el.style.color = '';
+    }
   });
   document.getElementById('telHelloName').textContent = u.name;
   document.getElementById('salesMSub').textContent = u.name + ' • ' + role;
@@ -586,7 +622,7 @@ function renderTeam() {
   const people = state.team || [];
   document.getElementById('teamList').innerHTML = '<div class="panel">'
     + (people.length ? people.map(p => '<div class="team-row">'
-      + '<div class="avatar sm">' + initials(p.name) + '</div>'
+      + avatarHTML(p.name, p.photo)
       + '<div style="flex:1"><div class="s-t">' + esc(p.name) + (p.isActive ? '' : ' · موقوف') + '</div>'
       + '<div class="s-d">' + roleLabel(p.role) + ' · سجّل ' + p.logged + ' · قرر ' + p.decided
       + (p.decided ? ' · نفّذ ' + p.done : '') + '</div></div>'
@@ -637,7 +673,7 @@ function renderAdmin() {
           ).join('');
 
         return '<div class="team-row" style="flex-wrap:wrap;gap:8px">'
-          + '<div class="avatar sm">' + initials(u.name) + '</div>'
+          + avatarHTML(u.name, u.photo)
           + '<div style="flex:1;min-width:130px">'
           + '<div class="s-t">' + esc(u.name) + '</div>'
           + '<div class="s-d"><bdi dir="ltr">' + esc(u.email || '—') + '</bdi> · طلب انضمام</div>'
@@ -666,7 +702,7 @@ function renderAdmin() {
         ).join('');
 
         return '<div class="team-row" style="flex-wrap:wrap;gap:8px">'
-          + '<div class="avatar sm">' + initials(r.name) + '</div>'
+          + avatarHTML(r.name, r.photo)
           + '<div style="flex:1;min-width:120px">'
           + '<div class="s-t">' + esc(r.name) + '</div>'
           + '<div class="s-d">' + (r.email ? '<bdi dir="ltr">' + esc(r.email) + '</bdi>' : 'لم يسجّل بعد') + '</div>'
@@ -684,6 +720,8 @@ function renderAdmin() {
             ? '<select class="sel" data-action="user-role" data-id="' + r.id + '" style="width:auto;min-width:96px;height:32px;font-size:12px;padding:0 8px">' + roleOpts + '</select>'
               + '<button class="btn btn-ghost btn-xs" data-action="user-toggle" data-id="' + r.id + '">'
               + (r.isActive ? 'إيقاف' : 'تشغيل') + '</button>'
+              + '<button class="btn btn-ghost btn-xs" data-action="user-photo" data-id="' + r.id + '">'
+              + (r.photo ? 'تغيير الصورة' : 'إضافة صورة') + '</button>'
             : '')
           + '</div>';
       }).join('');
@@ -714,7 +752,7 @@ function renderAdmin() {
     ).join('');
 
     return '<div class="team-row" style="flex-wrap:wrap;gap:8px">'
-      + '<div class="avatar sm">' + initials(u.name) + '</div>'
+      + avatarHTML(u.name, u.photo)
       + '<div style="flex:1;min-width:130px">'
       + '<div class="s-t">' + esc(u.name) + (me ? ' <span class="who-sub">(انت)</span>' : '') + '</div>'
       + '<div class="s-d"><bdi dir="ltr">' + esc(u.email || u.mobile || '—') + '</bdi> · '
@@ -722,6 +760,10 @@ function renderAdmin() {
       + '</div>'
       + userStatusChip(u.status)
       + '<select class="sel" data-action="user-role" data-id="' + u.id + '" style="width:auto;min-width:104px;height:34px;font-size:12px;padding:0 8px"' + (me ? ' disabled' : '') + '>' + roleOpts + '</select>'
+      + '<button class="btn btn-xs ' + (u.role === 'admin' ? 'btn-accept' : 'btn-ghost') + '" data-action="toggle-admin" data-id="' + u.id + '" data-role="' + u.role + '"' + (me ? ' disabled' : '') + '>'
+      + (u.role === 'admin' ? 'شيل صلاحية الأدمن' : 'خلّيه أدمن') + '</button>'
+      + '<button class="btn btn-ghost btn-xs" data-action="user-photo" data-id="' + u.id + '">'
+      + (u.photo ? 'تغيير الصورة' : 'إضافة صورة') + '</button>'
       + '<button class="btn btn-ghost btn-xs" data-action="user-toggle" data-id="' + u.id + '"' + (me ? ' disabled' : '') + '>'
       + (u.isActive ? 'إيقاف' : 'تشغيل') + '</button>'
       + '</div>';
@@ -761,6 +803,18 @@ function followupHTML(c) {
     + '</div>';
 }
 
+// بريفين العميل في تبويب «العملاء» (قراءة بس)
+function clientBriefsHTML(c) {
+  const b = c.briefs || {};
+  return [['sales', 'بريف السيلز'], ['telesales', 'بريف التيلي سيلز']]
+    .filter(pair => b[pair[0]] && b[pair[0]].text)
+    .map(pair => '<div class="brief brief--' + pair[0] + '">'
+      + '<div class="brief-head"><span class="brief-title">' + pair[1] + '</span>'
+      + (b[pair[0]].at ? '<span class="file-meta">' + stampHTML(b[pair[0]].at) + '</span>' : '')
+      + '</div><div class="brief-text">' + esc(b[pair[0]].text) + '</div></div>')
+    .join('');
+}
+
 function renderClients() {
   const list = state.clients || [];
   const sub = list.length ? list.length + ' عميل عنده ملفات' : 'مفيش عملاء عندهم ملفات لسه';
@@ -788,7 +842,8 @@ function renderClients() {
     return;
   }
 
-  box.innerHTML = list.map(c => {
+  // كارت عميل واحد
+  function clientCard(c) {
     // أسماء اللي عملوا الـ PDF (من غير تكرار)
     const names = [];
     (c.files || []).forEach(f => {
@@ -804,17 +859,28 @@ function renderClients() {
       + '</div>'
       + statusChip(c.status)
       + '</div>'
-      + (c.brief && c.brief.text
-        ? '<div class="brief"><div class="brief-head"><span class="files-title">بريف العميل</span>'
-          + (c.brief.at ? '<span class="file-meta">' + stampHTML(c.brief.at) + '</span>' : '')
-          + '</div><div class="brief-text">' + esc(c.brief.text) + '</div></div>'
-        : '')
+      + clientBriefsHTML(c)
       + '<div class="files">' + (c.files || []).map(fileRowHTML).join('') + '</div>'
       + '<div class="file-meta" style="margin-top:6px">عمل الـ PDF: ' + esc(names.join('، ') || '—')
       + ' · ' + c.filesCount + ' ملف</div>'
       + followupHTML(c)
       + '</article>';
-  }).join('');
+  }
+
+  // لو بنعرض الكل: فاصل مسمّى بين كل حالة متابعة والتانية
+  const filter = state.ui.clientFilter || 'all';
+  if (filter === 'all') {
+    const groups = [['new', 'لسه'], ['talked', 'اتكلمت'], ['done', 'خلص']];
+    box.innerHTML = groups.map(pair => {
+      const items = list.filter(c => ((c.followup && c.followup.status) || 'new') === pair[0]);
+      if (!items.length) return '';
+      return '<div class="group-divider"><span>' + pair[1] + '</span>'
+        + '<span class="gd-count">' + items.length + '</span></div>'
+        + items.map(clientCard).join('');
+    }).join('');
+  } else {
+    box.innerHTML = list.map(clientCard).join('');
+  }
 }
 
 function renderSettings() {

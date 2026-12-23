@@ -94,6 +94,9 @@ function addBriefColumn(db) {
   const cols = columnsOf(db, 'meetings');
   if (cols.includes('brief')) return false;
 
+  db.exec("ALTER TABLE meetings ADD COLUMN tel_brief TEXT NOT NULL DEFAULT ''");
+  db.exec('ALTER TABLE meetings ADD COLUMN tel_brief_at TEXT');
+  db.exec('ALTER TABLE meetings ADD COLUMN tel_brief_by INTEGER REFERENCES users(id)');
   db.exec("ALTER TABLE meetings ADD COLUMN brief TEXT NOT NULL DEFAULT ''");
   db.exec('ALTER TABLE meetings ADD COLUMN brief_at TEXT');
   db.exec('ALTER TABLE meetings ADD COLUMN brief_by INTEGER REFERENCES users(id)');
@@ -111,6 +114,8 @@ function addProfileColumns(db) {
   db.exec('ALTER TABLE users ADD COLUMN first_name TEXT');
   db.exec('ALTER TABLE users ADD COLUMN last_name TEXT');
   db.exec('ALTER TABLE users ADD COLUMN profile_done INTEGER NOT NULL DEFAULT 0');
+  db.exec('ALTER TABLE users ADD COLUMN photo TEXT');
+  db.exec('ALTER TABLE users ADD COLUMN prev_role TEXT');
   db.exec('UPDATE users SET profile_done = 1');
   console.log('[ترقية] بنضيف بيانات الاسم الإنجليزي — كل الحسابات الحالية اتعلّمت «مكتملة».');
   return true;
@@ -122,7 +127,7 @@ function migrate(db, dbPath) {
 
   // ٠-ب) أعمدة متابعة العميل (جدول الملفات نفسه بيتعمل من schema.sql)
   addFollowupColumns(db);
-  // ٠-ج) بريف العميل
+  // ٠-ج) بريف العميل + بريف التيلي سيلز
   addBriefColumn(db);
 
   // ٠-د) أعمدة الاسم الإنجليزي + «البروفايل مكتمل» (بعد أي إعادة بناء لجدول users)

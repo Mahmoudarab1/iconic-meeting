@@ -107,14 +107,14 @@
           <div class="field">
             <label for="pFirst">الاسم الأول *</label>
             <div class="input-wrap">
-              <input class="input ltr" id="pFirst" dir="ltr" type="text" placeholder="Mahmoud" autocomplete="given-name">
+              <input class="input ltr" id="pFirst" dir="ltr" type="text" autocomplete="given-name">
             </div>
             <span class="err" id="errFirst" hidden></span>
           </div>
           <div class="field">
             <label for="pLast">اسم العائلة *</label>
             <div class="input-wrap">
-              <input class="input ltr" id="pLast" dir="ltr" type="text" placeholder="Arab" autocomplete="family-name">
+              <input class="input ltr" id="pLast" dir="ltr" type="text" autocomplete="family-name">
             </div>
             <span class="err" id="errLast" hidden></span>
           </div>
@@ -304,7 +304,7 @@
         <section class="view" id="view-new">
           <div class="mhead">
             <div>
-              <h2>ميتنج جديد</h2>
+              <h2 id="formTitleM">ميتنج جديد</h2>
               <p>بيانات الميتنج مع العميل</p>
             </div>
             <button class="round-btn" data-nav="telesales" aria-label="رجوع">
@@ -314,8 +314,8 @@
 
           <div class="page-head d-only">
             <div>
-              <h1>ميتنج جديد</h1>
-              <p>سجّل بيانات العميل والميعاد، وهيظهر للسيلز على طول</p>
+              <h1 id="formTitle">ميتنج جديد</h1>
+              <p id="formSub">سجّل بيانات العميل والميعاد، وهيظهر للسيلز على طول</p>
             </div>
           </div>
 
@@ -394,7 +394,7 @@
 
             </div><!-- /form-col -->
             </div><!-- /form-cols -->
-            <button class="btn btn-primary" type="submit" style="margin-top:18px">حفظ الميتنج</button>
+            <button class="btn btn-primary" type="submit" id="formSubmit" style="margin-top:18px">حفظ الميتنج</button>
             <p class="form-hint">هيوصل للسيلز على طول للمراجعة</p>
           </form>
         </section>

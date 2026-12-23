@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS users (
   first_name   TEXT,                                              -- الاسم الأول (إنجليزي، من شاشة التسجيل)
   last_name    TEXT,                                              -- اسم العائلة (إنجليزي)
   profile_done INTEGER NOT NULL DEFAULT 0,                        -- 1 = خلّص شاشة الاسم والدور
+  photo        TEXT,                                              -- اسم ملف الصورة في مجلد uploads
+  prev_role    TEXT,                                              -- دوره قبل ما يتعمل أدمن (عشان الرجوع)
   decided_by   INTEGER REFERENCES users(id),                      -- مين وافق أو رفض
   decided_at   TEXT,                                              -- وقت القرار
   created_at   TEXT    NOT NULL,
@@ -65,7 +67,10 @@ CREATE TABLE IF NOT EXISTS meetings (
   accepted_at    TEXT,
   reject_chip    TEXT    NOT NULL DEFAULT '',                       -- سبب الرفض الجاهز
   reject_text    TEXT    NOT NULL DEFAULT '',                       -- تفاصيل الرفض
-  brief          TEXT    NOT NULL DEFAULT '',                       -- بريف العميل (تقرير السيلز بعد الاجتماع)
+  tel_brief      TEXT    NOT NULL DEFAULT '',                       -- بريف التيلي سيلز (اللي سجّل الميتنج)
+  tel_brief_at   TEXT,                                              -- آخر حفظ لبريف التيلي سيلز
+  tel_brief_by   INTEGER REFERENCES users(id),                      -- مين كتبه
+  brief          TEXT    NOT NULL DEFAULT '',                       -- بريف السيلز (تقرير الاجتماع)
   brief_at       TEXT,                                              -- آخر حفظ للبريف
   brief_by       INTEGER REFERENCES users(id),                      -- مين كتبه
   followup_status TEXT   NOT NULL DEFAULT 'new',                    -- متابعة العميل: new / talked / done

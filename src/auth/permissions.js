@@ -13,7 +13,7 @@ const PERMISSIONS = {
   'meeting:done':    ['sales', 'admin'],       // تعليمه «تم»
   'meeting:delete':  ['admin'],                // حذف ميتنج (الأدمن بس، ومفيش حد تاني خالص)
   'meeting:assign':  ['admin'],                // تصحيح «السيلز اللي هيدخل الميتنج» بعد التسجيل
-  'meeting:brief':   ['sales', 'admin'],       // كتابة بريف العميل بعد الاجتماع
+  'meeting:brief':   ['telesales', 'sales', 'admin'],  // البريفين: التيلي سيلز بريفه والسيلز بريفه
 
   // ملفات العملاء (PDF) والمتابعة
   'file:upload':     ['telesales', 'sales', 'admin'],  // رفع PDF على ميتنج (بعد فحص إنه ميتنجه)

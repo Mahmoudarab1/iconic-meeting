@@ -13,6 +13,7 @@ const state = {
   users: [],           // المستخدمين (للأدمن)
   roster: [],          // قائمة الفريق المتوقع (أسماء لسه مسجّلتش دخول)
   clients: [],         // العملاء اللي عندهم ملفات PDF
+  editId: null,        // الميتنج اللي بيتعدل دلوقتي (null = ميتنج جديد)
   salesReps: [],       // السيلز اللي يقدروا ياخدوا الميتنج (فورم ميتنج جديد)
   ui: {                // حالة الواجهة (مش محفوظة)
     view: 'telesales',
@@ -295,14 +296,51 @@ async function removeFile(fileId) {
 }
 
 // حفظ بريف العميل (السيلز بعد الاجتماع)
-async function saveBrief(meetingId) {
-  const box = document.getElementById('brief-' + meetingId);
+async function saveBrief(meetingId, kind) {
+  const box = document.getElementById('brief-' + kind + '-' + meetingId);
   if (!box) return;
   try {
-    await API.saveBrief(meetingId, box.value);
+    await API.saveBrief(meetingId, box.value, kind);
     await refreshAll();
     renderAll();
     toast('اتحفظ البريف ✓');
+  } catch (err) { handleError(err); }
+}
+
+// رفع صورة المستخدم (أدمن)
+function pickUserPhoto(userId) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/jpeg,image/png,image/webp';
+
+  input.onchange = async function () {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) { toast('الصورة أكبر من ٥ ميجا'); return; }
+
+    try {
+      toast('بنرفع الصورة...');
+      await API.uploadPhoto(userId, file);
+      await refreshAll();
+      if (state.user && state.user.id === userId) await refreshSession(true);
+      renderAll();
+      toast('اتحفظت الصورة ✓');
+    } catch (err) { handleError(err); }
+  };
+
+  input.click();
+}
+
+// تبديل صلاحية الأدمن (أكتر من أدمن مسموح)
+async function toggleAdmin(userId, currentRole) {
+  const makeAdmin = currentRole !== 'admin';
+  if (!window.confirm(makeAdmin ? 'تدّيه صلاحية أدمن كاملة؟' : 'تشيل صلاحية الأدمن من الحساب ده؟')) return;
+
+  try {
+    await API.updateUser(userId, { role: makeAdmin ? 'admin' : 'sales' });
+    await refreshAll();
+    renderAll();
+    toast(makeAdmin ? 'بقى أدمن ✓' : 'اتشالت صلاحية الأدمن');
   } catch (err) { handleError(err); }
 }
 
@@ -454,6 +492,7 @@ async function confirmReject() {
 /* ---------- شاشة ميتنج جديد ---------- */
 
 function openNewForm() {
+  state.editId = null;
   state.form = { client: '', phone: '', company: '', date: todayISO(), time: '', note: '', salesRep: '' };
   document.getElementById('fClient').value = '';
   document.getElementById('fPhone').value = '';
@@ -464,6 +503,30 @@ function openNewForm() {
   document.getElementById('dateBtn').classList.remove('invalid');
   document.getElementById('timeBtn').classList.remove('invalid');
   syncFormPickers();
+  go('new');
+}
+
+// تعديل ميتنج سجّله التيلي سيلز (طالما لسه جديد)
+function openEdit(id) {
+  const m = state.meetings.find(x => x.id === Number(id));
+  if (!m) return;
+
+  state.editId = m.id;
+  state.form = {
+    client: m.client || '',
+    phone: m.phone || '',
+    company: m.company || '',
+    date: m.date || '',
+    time: m.time || '',
+    note: m.note || '',
+    salesRep: m.salesRep ? String(m.salesRep.id) : ''
+  };
+
+  document.getElementById('fClient').value = state.form.client;
+  document.getElementById('fPhone').value = state.form.phone;
+  document.getElementById('fCompany').value = state.form.company;
+  document.getElementById('fNote').value = state.form.note;
+  ['errClient', 'errPhone2', 'errDate', 'errTime'].forEach(x => setErr(x, ''));
   go('new');
 }
 
@@ -491,6 +554,18 @@ function syncFormPickers() {
 }
 
 function renderNewForm() {
+  const editing = !!state.editId;
+  const t = document.getElementById('formTitle');
+  const tm = document.getElementById('formTitleM');
+  const sub = document.getElementById('formSub');
+  const btn = document.getElementById('formSubmit');
+  if (t) t.textContent = editing ? 'تعديل الميتنج' : 'ميتنج جديد';
+  if (tm) tm.textContent = editing ? 'تعديل الميتنج' : 'ميتنج جديد';
+  if (sub) sub.textContent = editing
+    ? 'عدّل بيانات الميتنج، والتعديل بيوصل للسيلز على طول'
+    : 'سجّل بيانات العميل والميعاد، وهيظهر للسيلز على طول';
+  if (btn) btn.textContent = editing ? 'حفظ التعديل' : 'حفظ الميتنج';
+
   syncFormPickers();
   renderSalesRepSelect();
 }
@@ -542,7 +617,7 @@ async function saveMeeting(e) {
   if (!ok) { toast('راجع البيانات الناقصة'); return; }
 
   try {
-    const res = await API.createMeeting({
+    const payload = {
       client: client,
       phone: phone,
       salesRepId: state.form.salesRep ? Number(state.form.salesRep) : null,
@@ -550,8 +625,14 @@ async function saveMeeting(e) {
       date: state.form.date,
       time: state.form.time,
       note: note
-    });
+    };
 
+    const wasEdit = !!state.editId;
+    const res = wasEdit
+      ? await API.updateMeeting(state.editId, payload)
+      : await API.createMeeting(payload);
+
+    state.editId = null;
     state.ui.view = 'telesales';
     await refreshAll();
 
@@ -564,7 +645,7 @@ async function saveMeeting(e) {
       }
     }, 80);
 
-    toast('تم حفظ الميتنج، هيوصل للسيلز على طول');
+    toast(wasEdit ? 'تم تعديل الميتنج' : 'تم حفظ الميتنج، هيوصل للسيلز على طول');
   } catch (err) {
     handleError(err);
   }
@@ -774,7 +855,10 @@ function bindEvents() {
       case 'done': markDone(id); break;
       case 'cancel': cancelMeeting(id); break;
       case 'delete-meeting': deleteMeeting(id); break;
-      case 'save-brief': saveBrief(Number(id)); break;
+      case 'save-brief': saveBrief(Number(id), act.dataset.kind); break;
+      case 'edit-meeting': openEdit(Number(id)); break;
+      case 'user-photo': pickUserPhoto(Number(id)); break;
+      case 'toggle-admin': toggleAdmin(Number(id), act.dataset.role); break;
       case 'file-upload': pickFile(Number(id)); break;
       case 'file-delete': removeFile(Number(id)); break;
       case 'followup': changeFollowup(Number(id), act.dataset.status); break;

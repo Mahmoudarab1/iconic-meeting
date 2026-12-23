@@ -8,7 +8,6 @@ const ROSTER = [
   { name: 'محمد', role: 'telesales' },
   { name: 'هبه', role: 'telesales' },
   { name: 'فتحي', role: 'telesales' },
-  { name: 'محمود', role: 'sales' },
   { name: 'عمر', role: 'sales' },
   { name: 'أحمد', role: 'sales' }
 ];
