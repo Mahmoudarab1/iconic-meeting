@@ -16,13 +16,15 @@ const SELECT_BASE = `
          d.name AS decider_name, d.role AS decider_role,
          a.name AS accepter_name,
          s.name AS sales_rep_name,
-         fb.name AS followup_by_name
+         fb.name AS followup_by_name,
+         b.name AS brief_by_name
   FROM meetings m
   JOIN users c      ON c.id = m.created_by
   LEFT JOIN users d ON d.id = m.decided_by
   LEFT JOIN users a ON a.id = m.accepted_by
   LEFT JOIN users s ON s.id = m.sales_rep_id
   LEFT JOIN users fb ON fb.id = m.followup_by
+  LEFT JOIN users b ON b.id = m.brief_by
 `;
 
 // تحويل صف قاعدة البيانات للشكل اللي الواجهة بتستخدمه
@@ -48,6 +50,12 @@ function toApi(row) {
       ? { id: row.decided_by, name: row.decider_name, role: row.decider_role }
       : null,
     decidedAt: row.decided_at,
+    // بريف العميل: التقرير اللي بيكتبه السيلز بعد الاجتماع
+    brief: {
+      text: row.brief || '',
+      at: row.brief_at || null,
+      by: row.brief_by ? { id: row.brief_by, name: row.brief_by_name || '' } : null
+    },
     // حالة متابعة العميل (بتتغير من تبويب «العملاء»)
     followup: {
       status: row.followup_status || 'new',
@@ -80,19 +88,35 @@ function addHistory(meetingId, from, to, action, actor, reason) {
 /* ---------- قراءة ---------- */
 
 // الميتنجات اللي المستخدم مسموح له يشوفها
+/* ---------- مين يشوف إيه ----------
+   الأدمن: كل الميتنجات.
+   التيلي سيلز: اللي سجّله هو بس.
+   السيلز: اللي مرفوع باسمه هو بس، + الميتنجات اللي لسه من غير سيلز
+   (بتظهر لكل السيلز عشان حد يقبلها، وأول ما يقبلها بتتحول باسمه). */
+function visibilitySql(user) {
+  if (user.role === 'admin') return { sql: '', params: [] };
+  if (user.role === 'sales') return { sql: ' WHERE (m.sales_rep_id = ? OR m.sales_rep_id IS NULL)', params: [user.id] };
+  return { sql: ' WHERE m.created_by = ?', params: [user.id] };
+}
+
+// هل الميتنج ده بتاع المستخدم ده؟
+function canSee(user, row) {
+  if (!user || !row) return false;
+  if (user.role === 'admin') return true;
+  if (user.role === 'sales') return row.sales_rep_id === user.id || row.sales_rep_id === null;
+  return row.created_by === user.id;
+}
+
 function listFor(user) {
-  const rows = user.role === 'telesales'
-    ? db.prepare(SELECT_BASE + ' WHERE m.created_by = ? ORDER BY m.meeting_date DESC, m.meeting_time DESC').all(user.id)
-    : db.prepare(SELECT_BASE + ' ORDER BY m.meeting_date DESC, m.meeting_time DESC').all();
+  const v = visibilitySql(user);
+  const rows = db.prepare(SELECT_BASE + v.sql + ' ORDER BY m.meeting_date DESC, m.meeting_time DESC').all(...v.params);
   return files.attachTo(rows.map(toApi));            // نربط ملفات PDF بكل ميتنج
 }
 
 function getById(user, id) {
   const row = db.prepare(SELECT_BASE + ' WHERE m.id = ?').get(id);
   if (!row) throw new HttpError(404, 'الميتنج مش موجود');
-  if (user.role === 'telesales' && row.created_by !== user.id) {
-    throw new HttpError(403, 'الميتنج ده مش بتاعك');
-  }
+  if (!canSee(user, row)) throw new HttpError(403, 'الميتنج ده مش بتاعك');
   const history = db.prepare(`
     SELECT from_status, to_status, action, reason_chip, reason_text, actor_name, actor_role, created_at
     FROM meeting_history WHERE meeting_id = ? ORDER BY id ASC
@@ -121,6 +145,33 @@ const createMeeting = db.transaction((user, data) => {
 
 function create(user, data) {
   return createMeeting(user, data);
+}
+
+/* ---------- بريف العميل ----------
+   السيلز المسؤول (أو الأدمن) بيكتب اللي حصل في الاجتماع + النتيجة.
+   ده اللي بيوضح «طلع إيه من الميتنج». */
+function saveBrief(user, id, text) {
+  const row = db.prepare('SELECT * FROM meetings WHERE id = ?').get(id);
+  if (!row) throw new HttpError(404, 'الميتنج مش موجود');
+
+  // البريف بيتكتب بعد ما الميتنج يتقبل (يعني بعد ما السيلز دخل الاجتماع)
+  if (row.status !== 'accepted' && row.status !== 'done') {
+    throw new HttpError(422, 'البريف بيتكتب بعد ما تقبل الميتنج وتدخله');
+  }
+
+  const isOwnerRep = user.role === 'sales' && row.sales_rep_id === user.id;
+  if (user.role !== 'admin' && !isOwnerRep) {
+    throw new HttpError(403, 'البريف بيكتبه السيلز المسؤول عن الميتنج أو الأدمن');
+  }
+
+  const brief = String(text || '').trim();
+  if (brief.length > 2000) throw new HttpError(422, 'البريف طويل أوي (٢٠٠٠ حرف كحد أقصى)');
+
+  const ts = now();
+  db.prepare('UPDATE meetings SET brief = ?, brief_at = ?, brief_by = ?, updated_at = ? WHERE id = ?')
+    .run(brief, ts, user.id, ts, id);
+
+  return toApi(db.prepare(SELECT_BASE + ' WHERE m.id = ?').get(id));
 }
 
 /* ---------- السيلز المسؤول (اللي هيدخل الميتنج) ---------- */
@@ -173,9 +224,10 @@ const acceptMeeting = db.transaction((user, id) => {
   const ts = now();
   const changed = db.prepare(`
     UPDATE meetings
-       SET status = 'accepted', decided_by = ?, decided_at = ?, accepted_by = ?, accepted_at = ?, updated_at = ?
+       SET status = 'accepted', decided_by = ?, decided_at = ?, accepted_by = ?, accepted_at = ?,
+           sales_rep_id = COALESCE(sales_rep_id, ?), updated_at = ?
      WHERE id = ? AND status = 'new'
-  `).run(user.id, ts, user.id, ts, ts, id);
+  `).run(user.id, ts, user.id, ts, user.id, ts, id);
 
   if (changed.changes !== 1) throw new HttpError(409, 'الميتنج اتغير من حد تاني، حدّث الصفحة وجرّب تاني');
   addHistory(id, 'new', 'accepted', 'accept', user, null);
@@ -260,9 +312,12 @@ function buildLogWhere(user, filters) {
   const where = [];
   const params = [];
 
-  // التيلي سيلز بيشوف ميتنجاته بس، السيلز والأدمن بيشوفوا كل حاجة
+  // كل واحد بيشوف ميتنجاته هو: التيلي اللي سجّلها، والسيلز اللي مرفوعة باسمه، والأدمن الكل
   if (user.role === 'telesales') {
     where.push('m.created_by = ?');
+    params.push(user.id);
+  } else if (user.role === 'sales') {
+    where.push('(m.sales_rep_id = ? OR m.sales_rep_id IS NULL)');
     params.push(user.id);
   }
   if (filters.status && filters.status !== 'all') {
@@ -349,14 +404,17 @@ function logAll(user, filters) {
 
 /* ---------- إحصائيات الفريق ---------- */
 
-function teamStats() {
+function teamStats(user) {
+  // الأدمن بيشوف الفريق كله، وغيره بيشوف أرقامه هو بس (مفيش تسريب لأرقام حد تاني)
+  const only = user && user.role !== 'admin' ? ' AND u.id = ' + Number(user.id) : '';
+
   const rows = db.prepare(`
     SELECT u.id, u.name, u.role, u.is_active,
       (SELECT COUNT(*) FROM meetings m WHERE m.created_by = u.id) AS logged,
       (SELECT COUNT(*) FROM meetings m WHERE m.decided_by = u.id) AS decided,
       (SELECT COUNT(*) FROM meetings m WHERE m.decided_by = u.id AND m.status = 'done') AS done
     FROM users u
-    WHERE u.status = 'approved'
+    WHERE u.status = 'approved'${only}
     ORDER BY (logged + decided) DESC, u.name ASC
   `).all();
 
@@ -384,6 +442,8 @@ module.exports = {
   markDone,
   cancelMeeting,
   deleteMeeting,
+  saveBrief,
+  canSee,
   logQuery,
   logAll,
   teamStats

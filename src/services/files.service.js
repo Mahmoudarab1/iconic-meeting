@@ -167,9 +167,12 @@ function clients(user, statusFilter) {
   const where = ['EXISTS (SELECT 1 FROM meeting_files f WHERE f.meeting_id = m.id)'];
   const params = [];
 
-  if (user.role !== 'admin') {
-    where.push('(m.created_by = ? OR m.sales_rep_id = ?)');
-    params.push(user.id, user.id);
+  if (user.role === 'telesales') {
+    where.push('m.created_by = ?');
+    params.push(user.id);
+  } else if (user.role === 'sales') {
+    where.push('m.sales_rep_id = ?');
+    params.push(user.id);
   }
   if (statusFilter && FOLLOWUP.includes(statusFilter)) {
     where.push('m.followup_status = ?');
@@ -179,6 +182,7 @@ function clients(user, statusFilter) {
   const rows = db.prepare(`
     SELECT m.id, m.client_name, m.company, m.client_mobile, m.meeting_date, m.meeting_time,
            m.status, m.followup_status, m.followup_at, m.created_by, m.sales_rep_id,
+           m.brief, m.brief_at,
            c.name AS creator_name, s.name AS sales_rep_name,
            fb.name AS followup_by_name,
            (SELECT COUNT(*) FROM meeting_files f WHERE f.meeting_id = m.id) AS file_count,
@@ -203,6 +207,7 @@ function clients(user, statusFilter) {
     lastFileAt: r.last_file_at,
     createdBy: { id: r.created_by, name: r.creator_name },
     salesRep: r.sales_rep_id ? { id: r.sales_rep_id, name: r.sales_rep_name } : null,
+    brief: { text: r.brief || '', at: r.brief_at || null },
     followup: {
       status: r.followup_status || 'new',
       at: r.followup_at,

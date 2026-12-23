@@ -16,6 +16,9 @@ function toPublic(row) {
     role: row.role,
     status: row.status,
     isRoster: !!row.is_roster,
+    firstName: row.first_name || null,
+    lastName: row.last_name || null,
+    profileDone: !!row.profile_done,          // خلّص شاشة الاسم الإنجليزي والدور؟
     isActive: !!row.is_active,
     createdAt: row.created_at,
     decidedAt: row.decided_at
@@ -87,6 +90,25 @@ function findInvitedByName(name) {
 
 // بيجيب الحساب لو موجود، أو بيعمل حساب جديد «بانتظار الموافقة».
 // الأدمن الأساسي (اللي إيميله في .env) بيتفعّل تلقائيًا كأدمن.
+/* ---------- إكمال البروفايل بعد أول دخول ----------
+   الاسم إنجليزي على جزئين (أول + عائلة) والدور اللي هو بيختاره.
+   بتتنفذ مرة واحدة بس في العمر، وبعدها profile_done = 1. */
+function completeProfile(userId, data) {
+  const row = stmtById.get(userId);
+  if (!row) throw new HttpError(404, 'الحساب مش موجود');
+
+  const now = new Date().toISOString();
+  const fullName = data.firstName + ' ' + data.lastName;
+
+  db.prepare(`
+    UPDATE users
+       SET first_name = ?, last_name = ?, name = ?, role = ?, profile_done = 1, updated_at = ?
+     WHERE id = ?
+  `).run(data.firstName, data.lastName, fullName, data.role, now, userId);
+
+  return findById(userId);
+}
+
 function findOrCreateFromGoogle(profile) {
   const email = String(profile.email || '').toLowerCase();
   if (!email) throw new HttpError(400, 'حساب جوجل مفيش فيه إيميل');
@@ -124,7 +146,7 @@ function findOrCreateFromGoogle(profile) {
   const slot = findInvitedByName(profile.name);
   if (slot) {
     db.prepare(`
-      UPDATE users SET email = ?, google_sub = ?, status = 'pending', updated_at = ? WHERE id = ?
+      UPDATE users SET email = ?, google_sub = ?, status = 'pending', profile_done = 0, updated_at = ? WHERE id = ?
     `).run(email, profile.sub || null, now, slot.id);
     return findById(slot.id);
   }
@@ -303,6 +325,7 @@ module.exports = {
   addRoster,
   removeRoster,
   findOrCreateFromGoogle,
+  completeProfile,
   approve,
   reject,
   updateUser,

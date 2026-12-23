@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS users (
   is_active    INTEGER NOT NULL DEFAULT 1,                        -- 0 = موقوف (مش بيدخل)
   google_sub   TEXT,                                              -- المعرّف الثابت بتاع حساب جوجل
   is_roster    INTEGER NOT NULL DEFAULT 0,                        -- 1 = اسم في قائمة الفريق المتوقع
+  first_name   TEXT,                                              -- الاسم الأول (إنجليزي، من شاشة التسجيل)
+  last_name    TEXT,                                              -- اسم العائلة (إنجليزي)
+  profile_done INTEGER NOT NULL DEFAULT 0,                        -- 1 = خلّص شاشة الاسم والدور
   decided_by   INTEGER REFERENCES users(id),                      -- مين وافق أو رفض
   decided_at   TEXT,                                              -- وقت القرار
   created_at   TEXT    NOT NULL,
@@ -62,6 +65,9 @@ CREATE TABLE IF NOT EXISTS meetings (
   accepted_at    TEXT,
   reject_chip    TEXT    NOT NULL DEFAULT '',                       -- سبب الرفض الجاهز
   reject_text    TEXT    NOT NULL DEFAULT '',                       -- تفاصيل الرفض
+  brief          TEXT    NOT NULL DEFAULT '',                       -- بريف العميل (تقرير السيلز بعد الاجتماع)
+  brief_at       TEXT,                                              -- آخر حفظ للبريف
+  brief_by       INTEGER REFERENCES users(id),                      -- مين كتبه
   followup_status TEXT   NOT NULL DEFAULT 'new',                    -- متابعة العميل: new / talked / done
   followup_at    TEXT,                                              -- آخر مرة اتغيرت المتابعة
   followup_by    INTEGER REFERENCES users(id),                      -- مين غيّرها

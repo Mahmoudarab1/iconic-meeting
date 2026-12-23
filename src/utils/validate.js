@@ -55,6 +55,28 @@ function checkSalesRepId(value) {
   return id;
 }
 
+/* ---------- اسم إنجليزي (حروف إنجليزية بس) ----------
+   بنقبل المسافة والشرطة عشان أسماء زي «Abd Al-Rahman». */
+function englishName(value, label) {
+  const name = cleanText(value, 24);
+  if (!name) bad(label + ' مطلوب');
+  if (!/^[A-Za-z][A-Za-z' -]{1,19}$/.test(name)) bad(label + ' لازم يكون حروف إنجليزية بس');
+  // أول حرف كابيتال عشان الشكل يبقى مرتب
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+// شاشة التسجيل: اسم أول + عائلة + الدور (تيلي سيلز أو سيلز)
+function profile(body) {
+  const role = cleanText(body.role, 20);
+  if (role !== 'telesales' && role !== 'sales') bad('اختار تيلي سيلز أو سيلز');
+
+  return {
+    firstName: englishName(body.firstName, 'الاسم الأول'),
+    lastName: englishName(body.lastName, 'اسم العائلة'),
+    role
+  };
+}
+
 // تاريخ YYYY-MM-DD حقيقي
 function checkDate(value) {
   const date = String(value || '').trim();
@@ -138,6 +160,7 @@ module.exports = {
   saudiMobile,
   checkSalesRepId,
   newMeeting,
+  profile,
   rejection,
   rosterEntry,
   userUpdate

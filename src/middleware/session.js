@@ -14,7 +14,7 @@ const stmtInsert = db.prepare(
 );
 const stmtFind = db.prepare(`
   SELECT s.token, s.expires_at, u.id AS user_id, u.name, u.email, u.mobile, u.role,
-         u.status, u.is_active, u.is_roster
+         u.status, u.is_active, u.is_roster, u.first_name, u.last_name, u.profile_done
   FROM sessions s
   JOIN users u ON u.id = s.user_id
   WHERE s.token = ?
@@ -66,7 +66,10 @@ function attachUser(req, res, next) {
     role: row.role,
     status: row.status,
     isRoster: !!row.is_roster,
-    isActive: !!row.is_active
+    isActive: !!row.is_active,
+    firstName: row.first_name || null,
+    lastName: row.last_name || null,
+    profileDone: !!row.profile_done      // خلّص شاشة الاسم والدور؟
   };
   req.sessionToken = token;
   next();

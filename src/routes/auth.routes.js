@@ -6,6 +6,8 @@ const express = require('express');
 const config = require('../config');
 const google = require('../services/google.service');
 const users = require('../services/users.service');
+const validate = require('../utils/validate');
+const { HttpError } = require('../utils/http');
 const { wrap } = require('../utils/http');
 const { startSession, endSession } = require('../middleware/session');
 
@@ -73,6 +75,20 @@ router.get('/google/callback', wrap(async (req, res) => {
 router.post('/logout', (req, res) => {
   endSession(req, res);
   res.json({ ok: true });
+});
+
+/* POST /api/auth/profile — إكمال البيانات بعد أول دخول
+   (الاسم إنجليزي على جزئين + الدور). بيشتغل والحساب لسه pending. */
+router.post('/profile', (req, res, next) => {
+  try {
+    if (!req.user) return next(new HttpError(401, 'لازم تسجل دخول الأول'));
+    if (req.user.profileDone) return next(new HttpError(422, 'بياناتك مكتملة خلاص'));
+    if (req.user.status === 'rejected') return next(new HttpError(403, 'طلب حسابك اترفض', { code: 'rejected' }));
+
+    const data = validate.profile(req.body || {});
+    const user = users.completeProfile(req.user.id, data);
+    res.json({ user: users.toPublic(user) });
+  } catch (err) { next(err); }
 });
 
 // GET /api/auth/me — مين اللي داخل دلوقتي وحالته إيه (لو مفيش جلسة بيرجع user = null)

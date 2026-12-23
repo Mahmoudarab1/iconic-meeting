@@ -60,6 +60,7 @@ const API = {
   // الدخول نفسه بيحصل بتحويل الصفحة لـ /api/auth/google/start (مش طلب fetch)
   logout: () => apiFetch('/api/auth/logout', { method: 'POST' }),
   me: () => apiFetch('/api/auth/me'),
+  completeProfile: data => apiFetch('/api/auth/profile', { method: 'POST', body: data }),
 
   /* --- الاجتماعات --- */
   meetings: () => apiFetch('/api/meetings'),
@@ -71,6 +72,7 @@ const API = {
   done: id => apiFetch('/api/meetings/' + id + '/done', { method: 'POST' }),
   cancel: id => apiFetch('/api/meetings/' + id + '/cancel', { method: 'POST' }),
   deleteMeeting: id => apiFetch('/api/meetings/' + id, { method: 'DELETE' }),
+  saveBrief: (id, text) => apiFetch('/api/meetings/' + id + '/brief', { method: 'PATCH', body: { text } }),
 
   /* --- ملفات العملاء (PDF) + المتابعة --- */
   clients: status => apiFetch('/api/clients' + (status && status !== 'all' ? '?status=' + encodeURIComponent(status) : '')),

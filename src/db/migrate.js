@@ -88,12 +88,45 @@ function addFollowupColumns(db) {
   return true;
 }
 
+// بريف العميل (تقرير السيلز بعد الاجتماع)
+function addBriefColumn(db) {
+  if (!tableExists(db, 'meetings')) return false;
+  const cols = columnsOf(db, 'meetings');
+  if (cols.includes('brief')) return false;
+
+  db.exec("ALTER TABLE meetings ADD COLUMN brief TEXT NOT NULL DEFAULT ''");
+  db.exec('ALTER TABLE meetings ADD COLUMN brief_at TEXT');
+  db.exec('ALTER TABLE meetings ADD COLUMN brief_by INTEGER REFERENCES users(id)');
+  console.log('[ترقية] بنضيف بريف العميل على الميتنجات.');
+  return true;
+}
+
+// الاسم الإنجليزي + «البروفايل مكتمل»
+// كل الحسابات الموجودة بتتحسب مكتملة عشان محدش قديم يتسأل تاني عن الاسم والدور.
+function addProfileColumns(db) {
+  if (!tableExists(db, 'users')) return false;
+  const cols = columnsOf(db, 'users');
+  if (cols.includes('profile_done')) return false;
+
+  db.exec('ALTER TABLE users ADD COLUMN first_name TEXT');
+  db.exec('ALTER TABLE users ADD COLUMN last_name TEXT');
+  db.exec('ALTER TABLE users ADD COLUMN profile_done INTEGER NOT NULL DEFAULT 0');
+  db.exec('UPDATE users SET profile_done = 1');
+  console.log('[ترقية] بنضيف بيانات الاسم الإنجليزي — كل الحسابات الحالية اتعلّمت «مكتملة».');
+  return true;
+}
+
 function migrate(db, dbPath) {
   // ٠) عمود السيلز المسؤول (لأي قاعدة بيانات اشتغلت قبل التعديل ده)
   const column = addSalesRepColumn(db, dbPath);
 
   // ٠-ب) أعمدة متابعة العميل (جدول الملفات نفسه بيتعمل من schema.sql)
   addFollowupColumns(db);
+  // ٠-ج) بريف العميل
+  addBriefColumn(db);
+
+  // ٠-د) أعمدة الاسم الإنجليزي + «البروفايل مكتمل» (بعد أي إعادة بناء لجدول users)
+  addProfileColumns(db);
 
   if (!tableExists(db, 'users')) return { migrated: column.migrated };
 

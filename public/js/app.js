@@ -73,6 +73,60 @@ function defaultView() {
 function hideScreens() {
   document.getElementById('screen-login').classList.add('hidden');
   document.getElementById('screen-wait').classList.add('hidden');
+  document.getElementById('screen-profile').classList.add('hidden');
+}
+
+/* ---------- شاشة إكمال البيانات (أول دخول بس) ----------
+   الاسم إنجليزي على جزئين + اختيار الشغل، وبعدها الحساب بيروح لانتظار الموافقة. */
+let profileRole = '';
+
+function showProfile(user) {
+  state.user = null;
+  stopWaiting();
+  document.getElementById('shell').classList.add('hidden');
+  hideScreens();
+  document.getElementById('screen-profile').classList.remove('hidden');
+
+  // لو جوجل باعت اسم، بنقسمه كبداية (المستخدم يقدر يعدله)
+  const parts = String(user.name || '').trim().split(/\s+/);
+  document.getElementById('pFirst').value = user.firstName || parts[0] || '';
+  document.getElementById('pLast').value = user.lastName || (parts.length > 1 ? parts.slice(1).join(' ') : '');
+  setErr('errFirst', '');
+  setErr('errLast', '');
+  setErr('errProfile', '');
+  selectRole(user.role === 'sales' ? 'sales' : 'telesales');
+}
+
+// اختيار الشغل: بيحدد الكارت المختار
+function selectRole(role) {
+  profileRole = role;
+  document.querySelectorAll('#rolePick .role-card').forEach(b => {
+    b.classList.toggle('on', b.dataset.role === role);
+  });
+}
+
+// إرسال البيانات
+async function saveProfile(e) {
+  if (e) e.preventDefault();
+  setErr('errFirst', '');
+  setErr('errLast', '');
+  setErr('errProfile', '');
+
+  const first = document.getElementById('pFirst').value.trim();
+  const last = document.getElementById('pLast').value.trim();
+
+  if (!first) return setErr('errFirst', 'الاسم الأول مطلوب');
+  if (!/^[A-Za-z][A-Za-z' -]{1,19}$/.test(first)) return setErr('errFirst', 'حروف إنجليزية بس');
+  if (!last) return setErr('errLast', 'اسم العائلة مطلوب');
+  if (!/^[A-Za-z][A-Za-z' -]{1,19}$/.test(last)) return setErr('errLast', 'حروف إنجليزية بس');
+  if (!profileRole) return setErr('errProfile', 'اختار تيلي سيلز أو سيلز');
+
+  try {
+    await API.completeProfile({ firstName: first, lastName: last, role: profileRole });
+    await refreshSession(true);       // بيرجع يعرض شاشة الانتظار
+  } catch (err) {
+    setErr('errProfile', (err && err.message) || 'حصل خطأ، جرّب تاني');
+  }
 }
 
 function stopWaiting() {
@@ -129,6 +183,8 @@ async function refreshSession(silent) {
     const user = res.user;
 
     if (!user) { showLogin(); return; }
+    // لسه مكمّلش الاسم والدور؟ بنسأله الأول (مرة واحدة في العمر)
+    if (!user.profileDone && user.status !== 'rejected') { showProfile(user); return; }
     if (user.status !== 'approved' || !user.isActive) { showWait(user); return; }
 
     state.user = user;
@@ -235,6 +291,18 @@ async function removeFile(fileId) {
     if (state.ui.view === 'clients') await loadClients();
     renderAll();
     toast('اتحذف الملف');
+  } catch (err) { handleError(err); }
+}
+
+// حفظ بريف العميل (السيلز بعد الاجتماع)
+async function saveBrief(meetingId) {
+  const box = document.getElementById('brief-' + meetingId);
+  if (!box) return;
+  try {
+    await API.saveBrief(meetingId, box.value);
+    await refreshAll();
+    renderAll();
+    toast('اتحفظ البريف ✓');
   } catch (err) { handleError(err); }
 }
 
@@ -706,6 +774,7 @@ function bindEvents() {
       case 'done': markDone(id); break;
       case 'cancel': cancelMeeting(id); break;
       case 'delete-meeting': deleteMeeting(id); break;
+      case 'save-brief': saveBrief(Number(id)); break;
       case 'file-upload': pickFile(Number(id)); break;
       case 'file-delete': removeFile(Number(id)); break;
       case 'followup': changeFollowup(Number(id), act.dataset.status); break;
@@ -833,6 +902,14 @@ function bindEvents() {
 
   // حفظ الميتنج
   document.getElementById('meetingForm').addEventListener('submit', saveMeeting);
+
+  // شاشة إكمال البيانات
+  document.getElementById('profileForm').addEventListener('submit', saveProfile);
+  document.getElementById('rolePick').addEventListener('click', e => {
+    const card = e.target.closest('.role-card');
+    if (card) selectRole(card.dataset.role);
+  });
+  document.getElementById('profileLogout').addEventListener('click', doLogout);
 
   // البحث (بيأثر على القوايم والسجل)
   document.getElementById('globalSearch').addEventListener('input', e => {

@@ -127,6 +127,7 @@ function cardHTML(m, mode) {
     + statusChip(m.status)
     + '</div>'
     + (m.note ? '<div class="note">' + esc(m.note) + '</div>' : '')
+    + briefHTML(m)
     + filesBlockHTML(m)
     + '<div class="mfoot">' + foot + '</div>'
     + actions
@@ -167,6 +168,48 @@ function fileRowHTML(f) {
     + '</div>';
 }
 
+/* ---------- بريف العميل ----------
+   بيكتبه السيلز المسؤول بعد ما يخلص الاجتماع (أو الأدمن).
+   التانيين بيشوفوه للقراءة بس. */
+function canWriteBrief(m) {
+  const u = state.user;
+  if (!u) return false;
+  if (u.role === 'admin') return true;
+  return u.role === 'sales' && m.salesRep && m.salesRep.id === u.id;
+}
+
+function briefHTML(m) {
+  const brief = (m.brief && m.brief.text) || '';
+  const canWrite = canWriteBrief(m);
+  // السيلز بيكتب البريف بعد قبول الميتنج (يعني بعد ما دخل الاجتماع)
+  const editable = canWrite && (m.status === 'accepted' || m.status === 'done');
+
+  if (!brief && !editable) return '';
+
+  const meta = brief && m.brief && m.brief.at
+    ? '<span class="file-meta">' + esc((m.brief.by && m.brief.by.name) || '') + ' · ' + stampHTML(m.brief.at) + '</span>'
+    : '';
+
+  let body = '';
+  if (editable) {
+    body = '<textarea class="input brief-input" id="brief-' + m.id + '" rows="3" maxlength="2000"'
+      + ' placeholder="اكتب اللي حصل في الاجتماع، طلب العميل، والخطوة الجاية">'
+      + esc(brief) + '</textarea>'
+      + '<div class="brief-actions">'
+      + '<button class="btn btn-primary btn-xs" data-action="save-brief" data-id="' + m.id + '">حفظ البريف</button>'
+      + '</div>';
+  } else if (brief) {
+    body = '<div class="brief-text">' + esc(brief) + '</div>';
+  } else {
+    return '';
+  }
+
+  return '<div class="brief">'
+    + '<div class="brief-head"><span class="files-title">بريف العميل</span>' + meta + '</div>'
+    + body
+    + '</div>';
+}
+
 // بلوك الملفات اللي بيظهر تحت كارت الميتنج
 function filesBlockHTML(m) {
   if (!canSeeFiles(m)) return '';
@@ -200,7 +243,17 @@ function salesRowHTML(m) {
     + '<td>' + (m.salesRep ? esc(m.salesRep.name) : '—') + '</td>'
     + '<td>' + statusChip(m.status) + '</td>'
     + '<td>' + act + '</td>'
-    + '</tr>';
+    + '</tr>'
+    // صف إضافي تحت الميتنج: البريف + ملفات العميل (للسيلز المسؤول والأدمن)
+    + extraRowHTML(m);
+}
+
+// صف البريف والملفات في جدول الديسكتوب
+function extraRowHTML(m) {
+  const brief = briefHTML(m);
+  const files = filesBlockHTML(m);
+  if (!brief && !files) return '';
+  return '<tr class="extra-row"><td colspan="7">' + brief + files + '</td></tr>';
 }
 
 // صف في جدول السجل (ديسكتوب)
@@ -334,6 +387,14 @@ function renderChrome() {
   const badge = document.getElementById('bellBadge');
   badge.textContent = pending;
   badge.hidden = pending === 0;
+
+  // عنوان الصفحة في التوب بار (ديسكتوب)
+  const TITLES = {
+    sales: 'الاجتماعات الواردة', telesales: 'اجتماعاتي', new: 'ميتنج جديد',
+    log: 'السجل', clients: 'العملاء', team: 'الفريق', admin: 'المستخدمين', settings: 'الإعدادات'
+  };
+  const tbTitle = document.getElementById('tbTitle');
+  if (tbTitle) tbTitle.textContent = TITLES[state.ui.view] || 'ICONIC';
 
   // عناوين الصفحات
   const now = new Date();
@@ -743,6 +804,11 @@ function renderClients() {
       + '</div>'
       + statusChip(c.status)
       + '</div>'
+      + (c.brief && c.brief.text
+        ? '<div class="brief"><div class="brief-head"><span class="files-title">بريف العميل</span>'
+          + (c.brief.at ? '<span class="file-meta">' + stampHTML(c.brief.at) + '</span>' : '')
+          + '</div><div class="brief-text">' + esc(c.brief.text) + '</div></div>'
+        : '')
       + '<div class="files">' + (c.files || []).map(fileRowHTML).join('') + '</div>'
       + '<div class="file-meta" style="margin-top:6px">عمل الـ PDF: ' + esc(names.join('، ') || '—')
       + ' · ' + c.filesCount + ' ملف</div>'

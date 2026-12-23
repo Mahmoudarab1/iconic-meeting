@@ -112,6 +112,14 @@ router.patch('/:id/followup', requirePermission('client:followup'), (req, res, n
   } catch (err) { next(err); }
 });
 
+// PATCH /api/meetings/:id/brief — بريف العميل (السيلز المسؤول أو الأدمن)
+router.patch('/:id/brief', requirePermission('meeting:brief'), (req, res, next) => {
+  try {
+    const meeting = meetings.saveBrief(req.user, Number(req.params.id), (req.body || {}).text);
+    res.json({ meeting });
+  } catch (err) { next(err); }
+});
+
 // DELETE /api/meetings/:id — حذف ميتنج (الأدمن بس، ومفيش حد تاني خالص)
 router.delete('/:id', requirePermission('meeting:delete'), (req, res) => {
   res.json(meetings.deleteMeeting(req.user, Number(req.params.id)));
