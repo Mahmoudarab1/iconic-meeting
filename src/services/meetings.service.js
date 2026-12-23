@@ -20,7 +20,12 @@ const SELECT_BASE = `
          b.name AS brief_by_name,
          tb.name AS tel_brief_by_name,
          c.photo AS creator_photo,
-         s.photo AS sales_photo
+         s.photo AS sales_photo,
+         (SELECT MAX(h.created_at) FROM meeting_history h
+           WHERE h.meeting_id = m.id AND h.action = 'edit') AS edited_at,
+         (SELECT h.actor_name FROM meeting_history h
+           WHERE h.meeting_id = m.id AND h.action = 'edit'
+           ORDER BY h.id DESC LIMIT 1) AS edited_by_name
   FROM meetings m
   JOIN users c      ON c.id = m.created_by
   LEFT JOIN users d ON d.id = m.decided_by
@@ -73,6 +78,8 @@ function toApi(row) {
         by: row.tel_brief_by ? { id: row.tel_brief_by, name: row.tel_brief_by_name || '' } : null
       }
     },
+    // آخر تعديل على الميتنج (لو اتعمل) — بيتعرض على الكارت
+    edited: row.edited_at ? { at: row.edited_at, by: row.edited_by_name || '' } : null,
     // حالة متابعة العميل (بتتغير من تبويب «العملاء»)
     followup: {
       status: row.followup_status || 'new',
@@ -87,14 +94,21 @@ function toApi(row) {
 }
 
 // تسجيل التغيير في سجل التغييرات
-const stmtHistory = db.prepare(`
-  INSERT INTO meeting_history
-    (meeting_id, from_status, to_status, action, reason_chip, reason_text, actor_id, actor_name, actor_role, created_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-`);
+// بنجهّزه أول مرة بس (مش وقت التحميل) عشان أي تعديل على الجدول مايكسرش الإقلاع
+let stmtHistoryStmt = null;
+function historyStmt() {
+  if (!stmtHistoryStmt) {
+    stmtHistoryStmt = db.prepare(`
+      INSERT INTO meeting_history
+        (meeting_id, from_status, to_status, action, reason_chip, reason_text, actor_id, actor_name, actor_role, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+  }
+  return stmtHistoryStmt;
+}
 
 function addHistory(meetingId, from, to, action, actor, reason) {
-  stmtHistory.run(
+  historyStmt().run(
     meetingId, from, to, action,
     (reason && reason.chip) || '',
     (reason && reason.text) || '',
@@ -170,11 +184,13 @@ function updateMeeting(user, id, data) {
   const row = db.prepare('SELECT * FROM meetings WHERE id = ?').get(id);
   if (!row) throw new HttpError(404, 'الميتنج مش موجود');
 
-  if (user.role !== 'admin' && row.created_by !== user.id) {
-    throw new HttpError(403, 'الميتنج ده مش بتاعك');
-  }
-  if (row.status !== 'new') {
-    throw new HttpError(422, 'الميتنج اتقرر خلاص، مش ممكن يتعدل. كلم الأدمن.');
+  if (user.role !== 'admin') {
+    if (row.created_by !== user.id) throw new HttpError(403, 'الميتنج ده مش بتاعك');
+
+    // المقفول بس هو اللي ميتعدلش: «تم» و«ملغي»
+    if (row.status === 'done' || row.status === 'cancelled') {
+      throw new HttpError(422, 'الميتنج مقفول (تم أو ملغي)، مش ممكن يتعدل. كلم الأدمن.');
+    }
   }
 
   const ts = now();

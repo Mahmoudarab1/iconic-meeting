@@ -91,6 +91,16 @@ router.post('/profile', (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// POST /api/auth/theme — حفظ وضع الشكل (فاتح/غامق) للحساب
+router.post('/theme', (req, res, next) => {
+  try {
+    if (!req.user) return next(new HttpError(401, 'لازم تسجل دخول الأول'));
+    const theme = (req.body || {}).theme === 'light' ? 'light' : 'dark';
+    users.setTheme(req.user.id, theme);
+    res.json({ theme });
+  } catch (err) { next(err); }
+});
+
 // GET /api/auth/me — مين اللي داخل دلوقتي وحالته إيه (لو مفيش جلسة بيرجع user = null)
 router.get('/me', (req, res) => {
   res.json({ user: req.user || null });

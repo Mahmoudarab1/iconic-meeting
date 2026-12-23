@@ -21,6 +21,7 @@ function toPublic(row) {
     profileDone: !!row.profile_done,          // خلّص شاشة الاسم الإنجليزي والدور؟
     photo: row.photo ? '/api/users/' + row.id + '/photo' : null,   // لينك الصورة (لو موجودة)
     prevRole: row.prev_role || null,
+    theme: row.theme === 'light' ? 'light' : 'dark',  // وضع الشكل (افتراضي غامق)
     isActive: !!row.is_active,
     createdAt: row.created_at,
     decidedAt: row.decided_at
@@ -119,6 +120,14 @@ function setPhoto(id, filename) {
   db.prepare('UPDATE users SET photo = ?, updated_at = ? WHERE id = ?')
     .run(filename, new Date().toISOString(), id);
   return findById(id);
+}
+
+// حفظ وضع الشكل (فاتح/غامق) للمستخدم عشان يفضل معاه على أي جهاز
+function setTheme(id, theme) {
+  const value = theme === 'light' ? 'light' : 'dark';
+  db.prepare('UPDATE users SET theme = ?, updated_at = ? WHERE id = ?')
+    .run(value, new Date().toISOString(), id);
+  return value;
 }
 
 // بيانات صورة المستخدم (اسم الملف) أو null
@@ -355,6 +364,7 @@ module.exports = {
   completeProfile,
   setPhoto,
   photoFile,
+  setTheme,
   approve,
   reject,
   updateUser,

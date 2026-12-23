@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS users (
   profile_done INTEGER NOT NULL DEFAULT 0,                        -- 1 = خلّص شاشة الاسم والدور
   photo        TEXT,                                              -- اسم ملف الصورة في مجلد uploads
   prev_role    TEXT,                                              -- دوره قبل ما يتعمل أدمن (عشان الرجوع)
+  theme        TEXT,                                              -- وضع الشكل: dark أو light (فاضي = غامق)
   decided_by   INTEGER REFERENCES users(id),                      -- مين وافق أو رفض
   decided_at   TEXT,                                              -- وقت القرار
   created_at   TEXT    NOT NULL,

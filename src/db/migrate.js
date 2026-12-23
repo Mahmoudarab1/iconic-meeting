@@ -114,7 +114,8 @@ const USER_COLUMNS = [
   { name: 'last_name', def: 'TEXT' },
   { name: 'profile_done', def: 'INTEGER NOT NULL DEFAULT 0' },
   { name: 'photo', def: 'TEXT' },
-  { name: 'prev_role', def: 'TEXT' }
+  { name: 'prev_role', def: 'TEXT' },
+  { name: 'theme', def: 'TEXT' }
 ];
 
 // كل الأعمدة اللي اتضافت في النسخ اللي فاتت — بتتأكد كلها في كل تشغيل
@@ -133,6 +134,77 @@ function addAllColumns(db) {
   }
 
   return addedMeetings || addedUsers;
+}
+
+/* ---------- شبكة أمان: تأكيد إن كل عمود في schema.sql موجود في القاعدة ----------
+   بتشتغل بعد إنشاء الجداول. أي عمود جديد يتكتب في schema.sql بيتضاف هنا لوحده
+   على القواعد القديمة — فمستقبلًا مستحيل ننسى ترقية عمود.
+   مابنضيفش الأعمدة اللي عليها CHECK أو NOT NULL من غير DEFAULT،
+   لأن SQLite بيرفضها في ALTER TABLE (وبنسيبها للترقية اليدوية). */
+function parseSchemaTables(schemaSql) {
+  const tables = {};
+  const blocks = schemaSql.split(/CREATE TABLE IF NOT EXISTS/i).slice(1);
+
+  blocks.forEach(block => {
+    const nameMatch = block.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)/);
+    if (!nameMatch) return;
+    const name = nameMatch[1];
+
+    const open = block.indexOf('(');
+    // نهاية الجدول: أول ");" في أول سطر بعد الأقواس (مش آخرها في الملف كله)
+    const close = block.indexOf('\n);', open);
+    if (open === -1 || close === -1) return;
+
+    const body = block.slice(open + 1, close);
+    const cols = [];
+
+    body.split('\n').forEach(rawLine => {
+      const line = rawLine.replace(/--.*$/, '').trim().replace(/,$/, '').trim();
+      if (!line) return;
+      if (/^(PRIMARY|UNIQUE|CHECK|FOREIGN|CONSTRAINT)\b/i.test(line)) return;
+
+      const m = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s+(.+)$/);
+      if (!m) return;
+      cols.push({ name: m[1], def: m[2].trim() });
+    });
+
+    tables[name] = cols;
+  });
+
+  return tables;
+}
+
+// بتضيف أي عمود في schema.sql ناقص من القاعدة الموجودة
+function syncSchemaColumns(db, schemaSql) {
+  const tables = parseSchemaTables(schemaSql);
+  let changed = false;
+
+  Object.keys(tables).forEach(table => {
+    if (!tableExists(db, table)) return;
+
+    const existing = columnsOf(db, table);
+    tables[table].forEach(col => {
+      if (existing.includes(col.name)) return;
+
+      const unsafe = /CHECK/i.test(col.def)
+        || /PRIMARY KEY/i.test(col.def)
+        || (/NOT NULL/i.test(col.def) && !/DEFAULT/i.test(col.def));
+      if (unsafe) {
+        console.warn('[ترقية] عمود ' + table + '.' + col.name + ' محتاج ترقية يدوية.');
+        return;
+      }
+
+      try {
+        db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + col.name + ' ' + col.def);
+        console.log('[ترقية] شبكة الأمان: اتضاف ' + table + '.' + col.name);
+        changed = true;
+      } catch (err) {
+        console.warn('[ترقية] مش قادرين نضيف ' + table + '.' + col.name + ': ' + err.message);
+      }
+    });
+  });
+
+  return changed;
 }
 
 function migrate(db, dbPath) {
@@ -201,3 +273,4 @@ function migrate(db, dbPath) {
 }
 
 module.exports = migrate;
+module.exports.syncSchemaColumns = syncSchemaColumns;

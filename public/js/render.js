@@ -80,11 +80,16 @@ function cardHTML(m, mode) {
     foot = m.decidedBy
       ? '<span class="who">' + decisionText(m) + '</span>'
       : '<span class="who">بانتظار قرار السيلز</span>';
+    // التعديل: صاحب الميتنج في أي حالة ما عدا المقفولة (تم/ملغي)، والأدمن دايماً
+    const canEdit = isAdmin()
+      || (m.createdBy.id === state.user.id && m.status !== 'done' && m.status !== 'cancelled');
+    if (canEdit) {
+      foot += '<button class="btn btn-xs" data-action="edit-meeting" data-id="' + m.id + '"'
+        + ' style="background:none;border:0;color:var(--edit-link);padding:0;height:auto">تعديل</button>';
+    }
     // الإلغاء متاح لصاحب الميتنج طالما لسه ماتقررش
     if (m.status === 'new' && m.createdBy.id === state.user.id) {
-      foot += '<button class="btn btn-xs" data-action="edit-meeting" data-id="' + m.id + '"'
-        + ' style="background:none;border:0;color:#A9A3B0;padding:0;height:auto">تعديل</button>'
-        + '<button class="btn btn-xs" data-action="cancel" data-id="' + m.id + '"'
+      foot += '<button class="btn btn-xs" data-action="cancel" data-id="' + m.id + '"'
         + ' style="background:none;border:0;color:#6E6875;padding:0;height:auto">إلغاء الميتنج</button>';
     }
   } else if (mode === 'log') {
@@ -96,7 +101,7 @@ function cardHTML(m, mode) {
         : (m.salesRep ? '<span class="who">السيلز: ' + esc(m.salesRep.name) + '</span>' : ''));
     if (isAdmin()) {
       foot += '<button class="btn btn-xs" data-action="delete-meeting" data-id="' + m.id + '"'
-        + ' style="background:none;border:0;color:#FF7C80;padding:0;height:auto">حذف</button>';
+        + ' style="background:none;border:0;color:var(--danger-text);padding:0;height:auto">حذف</button>';
     }
   } else {
     foot = '<span class="who">'
@@ -129,6 +134,12 @@ function cardHTML(m, mode) {
     + statusChip(m.status)
     + '</div>'
     + (m.note ? '<div class="note">' + esc(m.note) + '</div>' : '')
+    + (m.edited && m.edited.at && m.status !== 'new'
+      ? '<div class="edited-note">'
+        + '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20h4l10-10-4-4L4 16z"/></svg>'
+        + 'اتعدّل بعد القبول · ' + esc(m.edited.by || '') + ' · ' + stampHTML(m.edited.at)
+        + '</div>'
+      : '')
     + briefHTML(m)
     + filesBlockHTML(m)
     + '<div class="mfoot">' + foot + '</div>'
@@ -293,7 +304,7 @@ function logRowHTML(m) {
   const decider = m.decidedBy
     ? '<div class="who-cell"><div class="avatar sm">' + initials(m.decidedBy.name) + '</div>'
       + '<div><div class="who-txt">' + esc(m.decidedBy.name) + '</div><div class="who-sub">' + stampHTML(m.decidedAt) + '</div></div></div>'
-    : '<span style="color:#6E6875;font-size:12px">بانتظار قرار السيلز</span>';
+    : '<span style="color:var(--pending-text);font-size:12px">بانتظار قرار السيلز</span>';
 
   return '<tr>'
     + '<td><div class="t-company">' + esc(m.company || m.client) + '</div><div class="t-client">' + esc(m.client) + '</div></td>'
@@ -304,9 +315,9 @@ function logRowHTML(m) {
     + '<td>' + decider + '</td>'
     + '<td>' + statusChip(m.status) + '</td>'
     + '<td>' + salesRepCellHTML(m) + '</td>'
-    + '<td style="max-width:260px;font-size:12px;color:#B4AEBB;line-height:1.6">' + note + '</td>'
+    + '<td style="max-width:260px;font-size:12px;color:var(--note-cell);line-height:1.6">' + note + '</td>'
     + (isAdmin()
-      ? '<td><button class="btn btn-ghost btn-xs" data-action="delete-meeting" data-id="' + m.id + '" style="color:#FF7C80">حذف</button></td>'
+      ? '<td><button class="btn btn-ghost btn-xs" data-action="delete-meeting" data-id="' + m.id + '" style="color:var(--ghost-del)">حذف</button></td>'
       : '')
     + '</tr>';
 }
@@ -467,6 +478,7 @@ function renderCurrentView() {
 function renderAll() {
   renderChrome();
   renderCurrentView();
+  ensureThemeButtons();      // زرار الوضع (فاتح/غامق) في هيدر الموبايل
 }
 
 /* ---------- شاشة التيلي سيلز ---------- */

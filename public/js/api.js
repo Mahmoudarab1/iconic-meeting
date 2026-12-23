@@ -61,6 +61,7 @@ const API = {
   logout: () => apiFetch('/api/auth/logout', { method: 'POST' }),
   me: () => apiFetch('/api/auth/me'),
   completeProfile: data => apiFetch('/api/auth/profile', { method: 'POST', body: data }),
+  setTheme: theme => apiFetch('/api/auth/theme', { method: 'POST', body: { theme } }),
 
   /* --- الاجتماعات --- */
   meetings: () => apiFetch('/api/meetings'),

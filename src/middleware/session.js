@@ -12,13 +12,22 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const stmtInsert = db.prepare(
   'INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'
 );
-const stmtFind = db.prepare(`
-  SELECT s.token, s.expires_at, u.id AS user_id, u.name, u.email, u.mobile, u.role,
-         u.status, u.is_active, u.is_roster, u.first_name, u.last_name, u.profile_done, u.photo
-  FROM sessions s
-  JOIN users u ON u.id = s.user_id
-  WHERE s.token = ?
-`);
+/* مهم: الاستعلام ده مايتجهزش وقت تحميل الملف.
+   لو جهزناه هنا بأسماء أعمدة، أي عمود بتضيفه الترقية بيكسر إقلاع السيرفر
+   قبل ما يفتح البورت خالص (ده اللي حصل في الإنتاج).
+   فبنستخدم u.* (من غير تسمية أعمدة) وبنجهّزه أول مرة وقت أول طلب. */
+let stmtFind = null;
+function findSession() {
+  if (!stmtFind) {
+    stmtFind = db.prepare(`
+      SELECT s.token, s.expires_at, u.*
+      FROM sessions s
+      JOIN users u ON u.id = s.user_id
+      WHERE s.token = ?
+    `);
+  }
+  return stmtFind;
+}
 const stmtDelete = db.prepare('DELETE FROM sessions WHERE token = ?');
 const stmtPurge = db.prepare('DELETE FROM sessions WHERE expires_at < ?');
 
@@ -47,7 +56,7 @@ function attachUser(req, res, next) {
   const token = req.signedCookies ? req.signedCookies[COOKIE_NAME] : null;
   if (!token) return next();
 
-  const row = stmtFind.get(token);
+  const row = findSession().get(token);
   const expired = row && new Date(row.expires_at).getTime() <= Date.now();
 
   // ملاحظة: الحساب اللي لسه مستني موافقة بيفضل معاه جلسة،
@@ -59,7 +68,7 @@ function attachUser(req, res, next) {
   }
 
   req.user = {
-    id: row.user_id,
+    id: row.id,
     name: row.name,
     email: row.email,
     mobile: row.mobile,
@@ -70,7 +79,8 @@ function attachUser(req, res, next) {
     firstName: row.first_name || null,
     lastName: row.last_name || null,
     profileDone: !!row.profile_done,     // خلّص شاشة الاسم والدور؟
-    photo: row.photo ? '/api/users/' + row.user_id + '/photo' : null
+    photo: row.photo ? '/api/users/' + row.id + '/photo' : null,
+    theme: row.theme === 'light' ? 'light' : 'dark'   // وضع الشكل
   };
   req.sessionToken = token;
   next();

@@ -21,7 +21,16 @@ db.pragma('foreign_keys = ON');
 migrate(db, config.dbPath);
 
 // إنشاء الجداول لو مش موجودة (مش بيمسح أي بيانات موجودة)
-db.exec(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
+const schemaSql = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
+db.exec(schemaSql);
+
+// شبكة أمان: أي عمود مكتوب في schema.sql وناقص من قاعدة موجودة بيتضاف هنا.
+// كده عمود جديد عمره ما يوقف السيرفر على قاعدة قديمة.
+try {
+  migrate.syncSchemaColumns(db, schemaSql);
+} catch (err) {
+  console.error('[ترقية] فشل تأكيد الأعمدة: ' + err.message);
+}
 
 /* ---------- سر توقيع الجلسة على السيرفر ----------
    على اللابتوب السر جاي من .env.

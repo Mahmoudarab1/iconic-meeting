@@ -69,6 +69,55 @@ function defaultView() {
   return state.user && state.user.role === 'telesales' ? 'telesales' : 'sales';
 }
 
+/* ---------- وضع الشكل (فاتح / غامق) ---------- */
+const ICON_SUN = '<circle cx="12" cy="12" r="4.2"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>';
+const ICON_MOON = '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>';
+
+// نطبق الوضع على الصفحة + نظبط الزرار (أيقونة + اسم بالعربي)
+function applyTheme(theme) {
+  const light = theme === 'light';
+  document.documentElement.setAttribute('data-theme', light ? 'light' : 'dark');
+
+  document.querySelectorAll('[data-action="toggle-theme"]').forEach(btn => {
+    const label = light ? 'وضع غامق' : 'وضع فاتح';
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('title', label);
+    const svg = btn.querySelector('svg');
+    if (svg) svg.innerHTML = light ? ICON_MOON : ICON_SUN;
+  });
+}
+
+// الوضع الحالي من الصفحة
+function currentTheme() {
+  return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+}
+
+// التبديل: بيتحفظ على الجهاز فورًا، وعلى الحساب لو داخل
+async function toggleTheme() {
+  const next = currentTheme() === 'light' ? 'dark' : 'light';
+  applyTheme(next);
+
+  try { localStorage.setItem('iconic-theme', next); } catch (e) { /* مش مشكلة */ }
+
+  if (state.user) {
+    try { await API.setTheme(next); } catch (e) { /* الشكل اتغير محليًا على الأقل */ }
+  }
+}
+
+// زرار الشكل في هيدر الموبايل بتاع كل شاشة (مرة واحدة لكل شاشة)
+function ensureThemeButtons() {
+  document.querySelectorAll('.mhead, .login-inner').forEach(head => {
+    if (head.querySelector('[data-action="toggle-theme"]')) return;
+    const btn = document.createElement('button');
+    btn.className = 'theme-btn';
+    btn.setAttribute('data-action', 'toggle-theme');
+    btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">'
+      + (currentTheme() === 'light' ? ICON_MOON : ICON_SUN) + '</svg>';
+    head.appendChild(btn);
+  });
+  applyTheme(currentTheme());
+}
+
 /* ---------- شاشات الدخول ---------- */
 
 function hideScreens() {
@@ -87,6 +136,7 @@ function showProfile(user) {
   document.getElementById('shell').classList.add('hidden');
   hideScreens();
   document.getElementById('screen-profile').classList.remove('hidden');
+  ensureThemeButtons();
 
   // لو جوجل باعت اسم، بنقسمه كبداية (المستخدم يقدر يعدله)
   const parts = String(user.name || '').trim().split(/\s+/);
@@ -141,6 +191,7 @@ function showLogin() {
   document.getElementById('shell').classList.add('hidden');
   hideScreens();
   document.getElementById('screen-login').classList.remove('hidden');
+  ensureThemeButtons();          // زرار الوضع في شاشة الدخول
 }
 
 // شاشة الانتظار: مستني موافقة / مرفوض / موقوف
@@ -149,6 +200,7 @@ function showWait(user) {
   document.getElementById('shell').classList.add('hidden');
   hideScreens();
   document.getElementById('screen-wait').classList.remove('hidden');
+  ensureThemeButtons();
 
   const icon = document.getElementById('waitIcon');
   const title = document.getElementById('waitTitle');
@@ -190,6 +242,13 @@ async function refreshSession(silent) {
 
     state.user = user;
     stopWaiting();
+
+    // وضع الشكل: الحساب هو المصدر (عشان يفضل معاه على أي جهاز)
+    if (user.theme) {
+      applyTheme(user.theme);
+      try { localStorage.setItem('iconic-theme', user.theme); } catch (e) { /* مش مشكلة */ }
+    }
+
     await enterApp(silent);
   } catch (err) {
     if (!silent) toast('مش قادر أوصل للسيرفر، جرّب تاني');
@@ -855,6 +914,7 @@ function bindEvents() {
       case 'done': markDone(id); break;
       case 'cancel': cancelMeeting(id); break;
       case 'delete-meeting': deleteMeeting(id); break;
+      case 'toggle-theme': toggleTheme(); break;
       case 'save-brief': saveBrief(Number(id), act.dataset.kind); break;
       case 'edit-meeting': openEdit(Number(id)); break;
       case 'user-photo': pickUserPhoto(Number(id)); break;
