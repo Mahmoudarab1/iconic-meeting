@@ -62,6 +62,9 @@ CREATE TABLE IF NOT EXISTS meetings (
   accepted_at    TEXT,
   reject_chip    TEXT    NOT NULL DEFAULT '',                       -- سبب الرفض الجاهز
   reject_text    TEXT    NOT NULL DEFAULT '',                       -- تفاصيل الرفض
+  followup_status TEXT   NOT NULL DEFAULT 'new',                    -- متابعة العميل: new / talked / done
+  followup_at    TEXT,                                              -- آخر مرة اتغيرت المتابعة
+  followup_by    INTEGER REFERENCES users(id),                      -- مين غيّرها
   updated_at     TEXT    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_meetings_org_status ON meetings(org_id, status);
@@ -99,3 +102,17 @@ CREATE TABLE IF NOT EXISTS settings (
   key    TEXT PRIMARY KEY,                                          -- اسم الإعداد
   value  TEXT NOT NULL                                              -- قيمته
 );
+
+-- ملفات العملاء (PDF) المرفوعة على الميتنج
+-- الملف نفسه بيتحفظ على القرص في مجلد uploads، وهنا بنحفظ بياناته بس
+CREATE TABLE IF NOT EXISTS meeting_files (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  meeting_id    INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+  original_name TEXT    NOT NULL,                                   -- اسم الملف اللي المستخدم رفعه
+  stored_name   TEXT    NOT NULL,                                   -- الاسم العشوائي على القرص
+  mime_type     TEXT    NOT NULL DEFAULT 'application/pdf',
+  size_bytes    INTEGER NOT NULL DEFAULT 0,                         -- الحجم بالبايت
+  uploaded_by   INTEGER NOT NULL REFERENCES users(id),              -- مين رفعه
+  created_at    TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_files_meeting ON meeting_files(meeting_id);

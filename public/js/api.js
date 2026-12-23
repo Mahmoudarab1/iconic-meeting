@@ -33,6 +33,20 @@ async function apiFetch(path, options) {
   return data;
 }
 
+// رفع ملف: بيتبعت FormData مش JSON، فمش بنستخدم apiFetch
+async function apiUpload(path, formData) {
+  const res = await fetch(path, { method: 'POST', credentials: 'same-origin', body: formData });
+  const text = await res.text();
+  let data = null;
+  if (text) { try { data = JSON.parse(text); } catch (e) { data = null; } }
+  if (!res.ok) {
+    const err = new Error((data && data.message) || 'مش قادرين نرفع الملف');
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
 // تحويل كائن الفلاتر لـ query string
 function qs(params) {
   return Object.keys(params)
@@ -57,6 +71,16 @@ const API = {
   done: id => apiFetch('/api/meetings/' + id + '/done', { method: 'POST' }),
   cancel: id => apiFetch('/api/meetings/' + id + '/cancel', { method: 'POST' }),
   deleteMeeting: id => apiFetch('/api/meetings/' + id, { method: 'DELETE' }),
+
+  /* --- ملفات العملاء (PDF) + المتابعة --- */
+  clients: status => apiFetch('/api/clients' + (status && status !== 'all' ? '?status=' + encodeURIComponent(status) : '')),
+  uploadFile: (id, file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return apiUpload('/api/meetings/' + id + '/files', fd);
+  },
+  deleteFile: id => apiFetch('/api/files/' + id, { method: 'DELETE' }),
+  setFollowup: (id, status) => apiFetch('/api/meetings/' + id + '/followup', { method: 'PATCH', body: { status } }),
 
   /* --- السجل والفريق --- */
   log: filters => apiFetch('/api/log?' + qs(filters)),

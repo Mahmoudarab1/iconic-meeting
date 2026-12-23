@@ -108,7 +108,7 @@ function rosterEntry(body) {
   if (name.length < 2) bad('اكتب اسم الشخص');
   const role = cleanText(body.role, 20);
   if (!ROLES.includes(role)) bad('الدور غير صحيح');
-  if (role === 'admin') bad('الأدمن بيتحدد من إعدادات النظام، مش من القائمة');
+  // الأدمن يقدر يضيف أدمن تاني من الفورم (الأدمن الأساسي لسه من ADMIN_EMAIL)
   return { name, role };
 }
 

@@ -21,6 +21,12 @@ const config = {
   // مسار قاعدة البيانات
   dbPath: process.env.DB_PATH || path.join(__dirname, '..', 'data', 'iconic.db'),
 
+  // مجلد ملفات العملاء (PDF) — جنب قاعدة البيانات على نفس القرص الدائم
+  uploadsDir: process.env.UPLOADS_DIR || path.join(path.dirname(process.env.DB_PATH || path.join(__dirname, '..', 'data', 'iconic.db')), 'uploads'),
+
+  // أقصى حجم لملف PDF بالميجا
+  maxUploadMb: Number(process.env.MAX_UPLOAD_MB || 10),
+
   // السر اللي بيتوقّع بيه كوكي الجلسة
   sessionSecret: process.env.SESSION_SECRET || 'dev-secret-change-me',
 

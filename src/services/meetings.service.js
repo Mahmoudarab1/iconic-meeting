@@ -3,6 +3,7 @@
    كل تغيير في الحالة بيتسجل في جدول meeting_history جوه transaction
    ========================================================= */
 const db = require('../db');
+const files = require('./files.service');
 const { HttpError } = require('../utils/http');
 const { saudiMobile, digits } = require('../utils/validate');
 
@@ -14,12 +15,14 @@ const SELECT_BASE = `
          c.name AS creator_name, c.role AS creator_role,
          d.name AS decider_name, d.role AS decider_role,
          a.name AS accepter_name,
-         s.name AS sales_rep_name
+         s.name AS sales_rep_name,
+         fb.name AS followup_by_name
   FROM meetings m
   JOIN users c      ON c.id = m.created_by
   LEFT JOIN users d ON d.id = m.decided_by
   LEFT JOIN users a ON a.id = m.accepted_by
   LEFT JOIN users s ON s.id = m.sales_rep_id
+  LEFT JOIN users fb ON fb.id = m.followup_by
 `;
 
 // تحويل صف قاعدة البيانات للشكل اللي الواجهة بتستخدمه
@@ -45,6 +48,13 @@ function toApi(row) {
       ? { id: row.decided_by, name: row.decider_name, role: row.decider_role }
       : null,
     decidedAt: row.decided_at,
+    // حالة متابعة العميل (بتتغير من تبويب «العملاء»)
+    followup: {
+      status: row.followup_status || 'new',
+      at: row.followup_at || null,
+      by: row.followup_by ? { id: row.followup_by, name: row.followup_by_name || '' } : null
+    },
+    files: [],                                     // بتمتلي بعد كده من files.attachTo
     rejectReason: row.reject_chip || row.reject_text
       ? { chip: row.reject_chip, text: row.reject_text }
       : null
@@ -74,7 +84,7 @@ function listFor(user) {
   const rows = user.role === 'telesales'
     ? db.prepare(SELECT_BASE + ' WHERE m.created_by = ? ORDER BY m.meeting_date DESC, m.meeting_time DESC').all(user.id)
     : db.prepare(SELECT_BASE + ' ORDER BY m.meeting_date DESC, m.meeting_time DESC').all();
-  return rows.map(toApi);
+  return files.attachTo(rows.map(toApi));            // نربط ملفات PDF بكل ميتنج
 }
 
 function getById(user, id) {
@@ -87,7 +97,7 @@ function getById(user, id) {
     SELECT from_status, to_status, action, reason_chip, reason_text, actor_name, actor_role, created_at
     FROM meeting_history WHERE meeting_id = ? ORDER BY id ASC
   `).all(id);
-  return { meeting: toApi(row), history };
+  return { meeting: files.attachTo([toApi(row)])[0], history };
 }
 
 /* ---------- إنشاء ---------- */

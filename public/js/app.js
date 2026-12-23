@@ -12,6 +12,7 @@ const state = {
   team: [],            // إحصائيات الفريق
   users: [],           // المستخدمين (للأدمن)
   roster: [],          // قائمة الفريق المتوقع (أسماء لسه مسجّلتش دخول)
+  clients: [],         // العملاء اللي عندهم ملفات PDF
   salesReps: [],       // السيلز اللي يقدروا ياخدوا الميتنج (فورم ميتنج جديد)
   ui: {                // حالة الواجهة (مش محفوظة)
     view: 'telesales',
@@ -20,6 +21,7 @@ const state = {
     logMonth: 'all',
     logMember: 'all',
     logPage: 1,
+    clientFilter: 'all',
     search: ''
   },
   log: { items: [], total: 0, page: 1, pages: 1, pageSize: 10, counts: {}, months: [], members: [] },
@@ -190,6 +192,61 @@ async function loadLog() {
 }
 
 // بنجيب كل حاجة محتاجينها مرة واحدة، وبعدين نرسم
+// تحميل قائمة العملاء (مع الفلتر)
+async function loadClients() {
+  const res = await API.clients(state.ui.clientFilter);
+  state.clients = res.items || [];
+  renderAll();
+}
+
+// فتح اختيار ملف PDF ورفعه على الميتنج
+function pickFile(meetingId) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'application/pdf,.pdf';
+
+  input.onchange = async function () {
+    const file = input.files && input.files[0];
+    if (!file) return;
+
+    // فحص سريع قبل الرفع (السيرفر بيفحص كمان)
+    if (!/\.pdf$/i.test(file.name)) { toast('الملفات المسموحة PDF بس'); return; }
+    if (file.size > 10 * 1024 * 1024) { toast('الملف أكبر من 10 ميجا'); return; }
+
+    try {
+      toast('بنرفع الملف...');
+      await API.uploadFile(meetingId, file);
+      await refreshAll();
+      if (state.ui.view === 'clients') await loadClients();
+      renderAll();
+      toast('اترفع الملف ✓');
+    } catch (err) { handleError(err); }
+  };
+
+  input.click();
+}
+
+// حذف ملف PDF
+async function removeFile(fileId) {
+  if (!window.confirm('تحذف الملف ده؟')) return;
+  try {
+    await API.deleteFile(fileId);
+    await refreshAll();
+    if (state.ui.view === 'clients') await loadClients();
+    renderAll();
+    toast('اتحذف الملف');
+  } catch (err) { handleError(err); }
+}
+
+// تغيير حالة متابعة العميل
+async function changeFollowup(meetingId, status) {
+  try {
+    await API.setFollowup(meetingId, status);
+    await loadClients();
+    toast('اتحدثت المتابعة');
+  } catch (err) { handleError(err); }
+}
+
 async function refreshAll() {
   // قائمة السيلز محتاجها التيلي سيلز (فورم الميتنج) والأدمن (تصحيح السيلز بعدين)
   const wantUsers = state.user.role === 'admin';
@@ -236,6 +293,10 @@ function go(view) {
 
   if (view === 'log') {
     loadLog().then(renderAll).catch(handleError);
+    return;
+  }
+  if (view === 'clients') {
+    loadClients().catch(handleError);
     return;
   }
   renderAll();
@@ -645,6 +706,13 @@ function bindEvents() {
       case 'done': markDone(id); break;
       case 'cancel': cancelMeeting(id); break;
       case 'delete-meeting': deleteMeeting(id); break;
+      case 'file-upload': pickFile(Number(id)); break;
+      case 'file-delete': removeFile(Number(id)); break;
+      case 'followup': changeFollowup(Number(id), act.dataset.status); break;
+      case 'client-filter':
+        state.ui.clientFilter = act.dataset.value;
+        loadClients().catch(handleError);
+        break;
       case 'logout': doLogout(); break;
       case 'user-approve': approveUser(id); break;
       case 'user-reject': rejectUser(id); break;

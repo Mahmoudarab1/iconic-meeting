@@ -14,6 +14,11 @@ const PERMISSIONS = {
   'meeting:delete':  ['admin'],                // حذف ميتنج (الأدمن بس، ومفيش حد تاني خالص)
   'meeting:assign':  ['admin'],                // تصحيح «السيلز اللي هيدخل الميتنج» بعد التسجيل
 
+  // ملفات العملاء (PDF) والمتابعة
+  'file:upload':     ['telesales', 'sales', 'admin'],  // رفع PDF على ميتنج (بعد فحص إنه ميتنجه)
+  'file:download':   ['telesales', 'sales', 'admin'],  // تنزيل الملفات (بعد نفس الفحص)
+  'client:followup': ['telesales', 'sales', 'admin'],  // تغيير حالة متابعة العميل
+
   // المستخدمين
   'user:viewAll':    ['admin'],
   'user:manage':     ['admin'],                // إضافة أسماء، تغيير دور، إيقاف

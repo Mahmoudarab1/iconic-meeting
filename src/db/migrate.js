@@ -75,9 +75,25 @@ function addSalesRepColumn(db, dbPath) {
   return { migrated: true, backup: copy };
 }
 
+// أعمدة متابعة العميل على جدول الميتنجات — بتتضاف مرة واحدة بس
+function addFollowupColumns(db) {
+  if (!tableExists(db, 'meetings')) return false;
+  const cols = columnsOf(db, 'meetings');
+  if (cols.includes('followup_status')) return false;
+
+  db.exec("ALTER TABLE meetings ADD COLUMN followup_status TEXT NOT NULL DEFAULT 'new'");
+  db.exec('ALTER TABLE meetings ADD COLUMN followup_at TEXT');
+  db.exec('ALTER TABLE meetings ADD COLUMN followup_by INTEGER REFERENCES users(id)');
+  console.log('[ترقية] بنضيف أعمدة متابعة العميل على الميتنجات.');
+  return true;
+}
+
 function migrate(db, dbPath) {
   // ٠) عمود السيلز المسؤول (لأي قاعدة بيانات اشتغلت قبل التعديل ده)
   const column = addSalesRepColumn(db, dbPath);
+
+  // ٠-ب) أعمدة متابعة العميل (جدول الملفات نفسه بيتعمل من schema.sql)
+  addFollowupColumns(db);
 
   if (!tableExists(db, 'users')) return { migrated: column.migrated };
 

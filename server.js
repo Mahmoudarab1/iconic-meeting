@@ -48,6 +48,8 @@ app.get('/api/health', (req, res) => {
 
 app.use('/api/auth', require('./src/routes/auth.routes'));
 app.use('/api/meetings', require('./src/routes/meetings.routes'));
+app.use('/api/files', require('./src/routes/files.routes'));
+app.use('/api/clients', require('./src/routes/clients.routes'));
 app.use('/api/log', require('./src/routes/log.routes'));
 app.use('/api/team', require('./src/routes/team.routes'));
 app.use('/api/users', require('./src/routes/users.routes'));

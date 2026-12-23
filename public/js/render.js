@@ -4,7 +4,7 @@
    (مفيش أي طلبات شبكة هنا — الطلبات في app.js)
    ========================================================= */
 
-const VIEWS = ['telesales', 'sales', 'new', 'log', 'team', 'admin', 'settings'];
+const VIEWS = ['telesales', 'sales', 'new', 'log', 'clients', 'team', 'admin', 'settings'];
 
 /* ---------- قطع مشتركة ---------- */
 
@@ -127,9 +127,57 @@ function cardHTML(m, mode) {
     + statusChip(m.status)
     + '</div>'
     + (m.note ? '<div class="note">' + esc(m.note) + '</div>' : '')
+    + filesBlockHTML(m)
     + '<div class="mfoot">' + foot + '</div>'
     + actions
     + '</article>';
+}
+
+/* ---------- ملفات العميل (PDF) ---------- */
+
+// مين مسموح له يشوف ملفات الميتنج: الأدمن، اللي سجّله، والسيلز المسؤول عنه
+function canSeeFiles(m) {
+  const u = state.user;
+  if (!u || !m) return false;
+  if (u.role === 'admin') return true;
+  if (m.createdBy && m.createdBy.id === u.id) return true;
+  if (m.salesRep && m.salesRep.id === u.id) return true;
+  return false;
+}
+
+// حجم الملف بشكل مقروء (كيلو / ميجا)
+function fmtSize(bytes) {
+  const n = Number(bytes || 0);
+  if (n < 1024) return n + ' بايت';
+  if (n < 1024 * 1024) return Math.round(n / 1024) + ' كيلو';
+  return (n / (1024 * 1024)).toFixed(1) + ' ميجا';
+}
+
+// سطر ملف واحد: الاسم + الحجم + مين رفعه + إمتى + لينك التنزيل
+function fileRowHTML(f) {
+  const mine = f.uploadedBy && f.uploadedBy.id === state.user.id;
+  return '<div class="file-row">'
+    + '<a class="file-link" href="' + esc(f.url) + '" target="_blank" rel="noopener">'
+    + '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5z"/><path d="M14 3.5v5h5"/></svg>'
+    + '<span class="file-name">' + esc(f.name) + '</span></a>'
+    + '<span class="file-meta">' + fmtSize(f.size) + ' · ' + esc(f.uploadedBy.name) + ' · ' + stampHTML(f.createdAt) + '</span>'
+    + (state.user.role === 'admin' || mine
+      ? '<button class="file-x" data-action="file-delete" data-id="' + f.id + '" aria-label="حذف الملف">×</button>'
+      : '')
+    + '</div>';
+}
+
+// بلوك الملفات اللي بيظهر تحت كارت الميتنج
+function filesBlockHTML(m) {
+  if (!canSeeFiles(m)) return '';
+  const list = m.files || [];
+  return '<div class="files">'
+    + '<div class="files-head">'
+    + '<span class="files-title">ملفات العميل (PDF)</span>'
+    + '<button class="btn btn-ghost btn-xs" data-action="file-upload" data-id="' + m.id + '" style="height:28px">+ رفع PDF</button>'
+    + '</div>'
+    + (list.length ? list.map(fileRowHTML).join('') : '<div class="files-empty">مفيش ملفات لسه.</div>')
+    + '</div>';
 }
 
 // صف في جدول السيلز (ديسكتوب)
@@ -313,6 +361,7 @@ function renderCurrentView() {
   if (state.ui.view === 'sales') renderSales();
   if (state.ui.view === 'new') renderNewForm();
   if (state.ui.view === 'log') renderLog();
+  if (state.ui.view === 'clients') renderClients();
   if (state.ui.view === 'team') renderTeam();
   if (state.ui.view === 'admin') renderAdmin();
   if (state.ui.view === 'settings') renderSettings();
@@ -543,7 +592,7 @@ function renderAdmin() {
   /* ---------- ٢) قائمة الفريق المتوقع، مقسومة حسب الدور ---------- */
   const rosterBox = document.getElementById('adminRoster');
   if (rosterBox) {
-    const groups = ['telesales', 'sales'].map(role => {
+    const groups = ['telesales', 'sales', 'admin'].map(role => {
       const people = roster.filter(r => r.role === role);
       if (!people.length) return '';
 
@@ -551,7 +600,7 @@ function renderAdmin() {
         const invited = r.status === 'invited';
         const pending = r.status === 'pending';
 
-        const roleOpts = ['telesales', 'sales'].map(x =>
+        const roleOpts = ['telesales', 'sales', 'admin'].map(x =>
           '<option value="' + x + '"' + (r.role === x ? ' selected' : '') + '>' + roleLabel(x) + '</option>'
         ).join('');
 
@@ -587,7 +636,7 @@ function renderAdmin() {
       + '<div class="team-row" style="gap:8px;flex-wrap:wrap;margin-top:12px">'
       + '<input class="input" id="rosterName" type="text" placeholder="اسم الشخص" style="flex:1;min-width:120px;height:38px;min-height:38px;font-size:13px">'
       + '<select class="sel" id="rosterRole" style="width:auto;height:38px;font-size:12px">'
-      + '<option value="telesales">تيلي سيلز</option><option value="sales">سيلز</option></select>'
+      + '<option value="telesales">تيلي سيلز</option><option value="sales">سيلز</option><option value="admin">أدمن</option></select>'
       + '<button class="btn btn-ghost btn-xs" data-action="roster-add" style="height:38px">إضافة مستخدم</button>'
       + '</div>';
   }
@@ -632,6 +681,76 @@ function nameLooksSame(rosterName, googleName) {
 }
 
 /* ---------- شاشة الإعدادات ---------- */
+/* ---------- شاشة العملاء ----------
+   كل عميل عنده ملف PDF، مع حالة متابعة يقدر يغيّرها (لسه / اتكلمت / خلص) */
+const FOLLOWUP_LABELS = { new: 'لسه', talked: 'اتكلمت', done: 'خلص' };
+
+function followupHTML(c) {
+  const st = (c.followup && c.followup.status) || 'new';
+  const keys = ['new', 'talked', 'done'];
+  return '<div class="followup">'
+    + '<span class="followup-label">المتابعة</span>'
+    + keys.map(k => '<button class="chip chip--fu' + (st === k ? ' on' : '') + '"'
+        + ' data-action="followup" data-id="' + c.meetingId + '" data-status="' + k + '">'
+        + FOLLOWUP_LABELS[k] + '</button>').join('')
+    + (c.followup && c.followup.at
+      ? '<span class="file-meta">آخر تحديث ' + stampHTML(c.followup.at)
+        + (c.followup.by && c.followup.by.name ? ' · ' + esc(c.followup.by.name) : '') + '</span>'
+      : '')
+    + '</div>';
+}
+
+function renderClients() {
+  const list = state.clients || [];
+  const sub = list.length ? list.length + ' عميل عنده ملفات' : 'مفيش عملاء عندهم ملفات لسه';
+  const mSub = document.getElementById('clientsMSub');
+  if (mSub) mSub.textContent = sub;
+  const pSub = document.getElementById('clientsPageSub');
+  if (pSub) pSub.textContent = sub;
+
+  // فلتر الحالة
+  const filters = document.getElementById('clientsFilters');
+  if (filters) {
+    const cur = state.ui.clientFilter || 'all';
+    filters.innerHTML = [['all', 'الكل'], ['new', 'لسه'], ['talked', 'اتكلمت'], ['done', 'خلص']]
+      .map(pair => '<button class="fchip' + (cur === pair[0] ? ' on' : '') + '"'
+        + ' data-action="client-filter" data-value="' + pair[0] + '">' + pair[1] + '</button>')
+      .join('');
+  }
+
+  const box = document.getElementById('clientsList');
+  if (!box) return;
+
+  if (!list.length) {
+    box.innerHTML = '<div class="empty">مفيش عملاء عندهم ملفات لسه.<br>'
+      + 'ارفع PDF على أي ميتنج من صفحة الاجتماعات، والعميل هيظهر هنا لوحده.</div>';
+    return;
+  }
+
+  box.innerHTML = list.map(c => {
+    // أسماء اللي عملوا الـ PDF (من غير تكرار)
+    const names = [];
+    (c.files || []).forEach(f => {
+      if (names.indexOf(f.uploadedBy.name) === -1) names.push(f.uploadedBy.name);
+    });
+
+    return '<article class="mcard client-card">'
+      + '<div class="mcard-head">'
+      + '<div>'
+      + '<h3>' + esc(c.company || c.client) + '</h3>'
+      + '<div class="meta">' + esc(c.client) + '<span class="sep">·</span>' + phoneHTML(c.phone) + '</div>'
+      + '<div class="meta"><bdi>' + dayLabel(c.meetingDate) + '</bdi><span class="sep">·</span>' + timeHTML(c.meetingTime) + '</div>'
+      + '</div>'
+      + statusChip(c.status)
+      + '</div>'
+      + '<div class="files">' + (c.files || []).map(fileRowHTML).join('') + '</div>'
+      + '<div class="file-meta" style="margin-top:6px">عمل الـ PDF: ' + esc(names.join('، ') || '—')
+      + ' · ' + c.filesCount + ' ملف</div>'
+      + followupHTML(c)
+      + '</article>';
+  }).join('');
+}
+
 function renderSettings() {
   // بيانات المستخدم بتتملا في renderChrome
 }
