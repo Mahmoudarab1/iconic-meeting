@@ -91,6 +91,12 @@ const API = {
   deleteFile: id => apiFetch('/api/files/' + id, { method: 'DELETE' }),
   setFollowup: (id, status) => apiFetch('/api/meetings/' + id + '/followup', { method: 'PATCH', body: { status } }),
 
+  /* --- الإشعارات (الجرس) --- */
+  notifications: limit => apiFetch('/api/notifications' + (limit ? '?limit=' + limit : '')),
+  notifCount: () => apiFetch('/api/notifications/count'),
+  notifRead: ids => apiFetch('/api/notifications/read', { method: 'POST', body: { ids: ids } }),
+  notifReadAll: () => apiFetch('/api/notifications/read-all', { method: 'POST' }),
+
   /* --- السجل والفريق --- */
   log: filters => apiFetch('/api/log?' + qs(filters)),
   exportUrl: filters => '/api/log/export.csv?' + qs(filters),

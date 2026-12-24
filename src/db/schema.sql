@@ -128,3 +128,24 @@ CREATE TABLE IF NOT EXISTS meeting_files (
   created_at    TEXT    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_files_meeting ON meeting_files(meeting_id);
+
+-- الإشعارات (جرس التنبيهات في التوب بار)
+-- كل صف = إشعار لمستخدم واحد على حدث واحد في ميتنج واحد.
+-- dedupe_key بيمنع التكرار: نفس الحدث مش بيوصل لنفس المستخدم مرتين.
+CREATE TABLE IF NOT EXISTS notifications (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,   -- مين هيشوف الإشعار
+  meeting_id  INTEGER REFERENCES meetings(id) ON DELETE CASCADE,         -- الميتنج اللي الإشعار عنه
+  kind        TEXT    NOT NULL,                                          -- new_meeting / accepted / rejected / edited / done / cancelled
+  title       TEXT    NOT NULL,                                          -- العنوان اللي بيظهر
+  body        TEXT    NOT NULL DEFAULT '',                               -- تفاصيل قصيرة (مين عمل إيه)
+  client_name TEXT    NOT NULL DEFAULT '',                               -- اسم العميل وقت الحدث
+  company     TEXT    NOT NULL DEFAULT '',                               -- الشركة وقت الحدث
+  actor_id    INTEGER,                                                   -- مين عمل الحدث
+  actor_name  TEXT    NOT NULL DEFAULT '',
+  dedupe_key  TEXT    NOT NULL UNIQUE,                                   -- مفتاح منع التكرار
+  created_at  TEXT    NOT NULL,
+  read_at     TEXT                                                       -- اتقرأ امتى (NULL = لسه جديد)
+);
+CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, read_at);
+CREATE INDEX IF NOT EXISTS idx_notif_meeting ON notifications(meeting_id);

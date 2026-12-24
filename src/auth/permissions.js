@@ -26,6 +26,9 @@ const PERMISSIONS = {
   'user:approve':    ['admin'],                // الموافقة على طلبات الانضمام
   'user:reject':     ['admin'],
 
+  // الإشعارات
+  'notif:view':      ['telesales', 'sales', 'admin'],  // جرس التنبيهات: كل واحد بيشوف إشعاراته هو
+
   // السجل والفريق
   'log:viewAll':     ['sales', 'admin'],       // التيلي سيلز بيشوف ميتنجاته هو بس
   'team:view':       ['telesales', 'sales', 'admin']

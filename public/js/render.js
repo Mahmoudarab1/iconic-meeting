@@ -429,11 +429,8 @@ function renderChrome() {
     b.classList.toggle('on', target === active);
   });
 
-  // شارة الإشعارات = الاجتماعات اللي مستنية قرار
-  const pending = state.meetings.filter(m => m.status === 'new').length;
-  const badge = document.getElementById('bellBadge');
-  badge.textContent = pending;
-  badge.hidden = pending === 0;
+  // شارة الجرس = عدد الإشعارات اللي لسه مقروءتش (بتتحسب من السيرفر)
+  updateBellBadges();
 
   // عنوان الصفحة في التوب بار (ديسكتوب)
   const TITLES = {
@@ -479,6 +476,82 @@ function renderAll() {
   renderChrome();
   renderCurrentView();
   ensureThemeButtons();      // زرار الوضع (فاتح/غامق) في هيدر الموبايل
+  ensureBellButtons();       // جرس الإشعارات في هيدر الموبايل
+  renderNotifPanel();        // لو اللوحة مفتوحة، بنحدّث محتواها
+}
+
+/* ---------- الإشعارات (الجرس) ---------- */
+
+// أيقونة الجرس (نفس شكل اللي في التوب بار)
+const ICON_BELL = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">'
+  + '<path d="M18 8.5a6 6 0 1 0-12 0c0 5-2 6.5-2 6.5h16s-2-1.5-2-6.5"/>'
+  + '<path d="M10.3 19a2 2 0 0 0 3.4 0"/></svg>';
+
+// بنحط جرس في كل هيدر موبايل (التوب بار مش بيظهر على الموبايل)
+function ensureBellButtons() {
+  if (!state.user) return;
+  document.querySelectorAll('.mhead').forEach(head => {
+    if (head.querySelector('[data-action="bell"]')) return;
+    const btn = document.createElement('button');
+    btn.className = 'icon-btn bell-btn';
+    btn.setAttribute('data-action', 'bell');
+    btn.setAttribute('aria-label', 'الإشعارات');
+    btn.title = 'الإشعارات';
+    btn.innerHTML = ICON_BELL + '<span class="badge bell-badge" hidden>0</span>';
+    head.appendChild(btn);
+  });
+  updateBellBadges();
+}
+
+// تحديث كل شارات الجرس (الديسكتوب + الموبايل) من غير إعادة رسم الصفحة
+function updateBellBadges() {
+  const n = state.notif.unread || 0;
+  document.querySelectorAll('.bell-badge, #bellBadge').forEach(b => {
+    b.textContent = n > 99 ? '99+' : String(n);
+    b.hidden = n === 0;
+  });
+}
+
+// أيقونة صغيرة حسب نوع الإشعار
+function notifIcon(kind) {
+  const paths = {
+    new_meeting: '<path d="M12 5v14M5 12h14"/>',
+    accepted: '<path d="m5 12.5 4.5 4.5L19 7"/>',
+    rejected: '<path d="M6 6l12 12M18 6 6 18"/>',
+    edited: '<path d="M4 20h4l10-10-4-4L4 16z"/>',
+    done: '<path d="m5 12.5 4.5 4.5L19 7"/>',
+    cancelled: '<path d="M6 6l12 12M18 6 6 18"/>'
+  };
+  return '<span class="notif-ic n-' + kind + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" '
+    + 'stroke="currentColor" stroke-width="2">' + (paths[kind] || paths.new_meeting) + '</svg></span>';
+}
+
+// رسم قائمة الإشعارات جوه اللوحة
+function renderNotifPanel() {
+  const panel = document.getElementById('notifPanel');
+  if (!panel || panel.hidden) return;
+
+  const list = document.getElementById('notifList');
+  const empty = document.getElementById('notifEmpty');
+  const items = state.notif.items || [];
+
+  list.innerHTML = items.map(n => {
+    const where = [n.company, n.client].filter(Boolean).join(' · ');
+    return '<button class="notif-item' + (n.read ? '' : ' unread') + '" data-action="notif-open" '
+      + 'data-id="' + n.id + '" data-meeting="' + (n.meetingId || '') + '">'
+      + notifIcon(n.kind)
+      + '<span class="notif-body">'
+      + '<span class="notif-title">' + esc(n.title) + '</span>'
+      + (where ? '<span class="notif-where">' + esc(where) + '</span>' : '')
+      + '<span class="notif-meta">' + (n.actor ? esc(n.actor) + ' · ' : '') + stampHTML(n.createdAt) + '</span>'
+      + '</span>'
+      + (n.read ? '' : '<span class="notif-dot" aria-label="جديد"></span>')
+      + '</button>';
+  }).join('');
+
+  empty.hidden = items.length > 0;
+  const btn = document.getElementById('notifReadAll');
+  if (btn) btn.hidden = (state.notif.unread || 0) === 0;
 }
 
 /* ---------- شاشة التيلي سيلز ---------- */

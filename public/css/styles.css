@@ -821,12 +821,89 @@ textarea.input{height:auto;padding:12px 14px;line-height:1.7;resize:none}
 .theme-btn:hover{background:var(--surface);color:var(--text)}
 .theme-btn svg{display:block}
 .mhead .theme-btn{margin-inline-start:8px}
+
+/* على الموبايل: الجرس وزرار الوضع أصغر شوية عشان الهيدر ما يتزحمش */
+@media (max-width:1099px){
+  .mhead{gap:8px;flex-wrap:nowrap}
+  .mhead > div{min-width:0}
+  .mhead h2{font-size:17.5px;line-height:1.3}
+  .mhead .theme-btn,.mhead .icon-btn{width:34px;height:34px;border-radius:10px;margin-inline-start:0}
+  .mhead .icon-btn .badge{top:-4px;inset-inline-end:-4px;min-width:16px;height:16px;font-size:10px}
+  .mhead .pending-chip{font-size:10.5px;padding:5px 8px;flex:0 0 auto}
+}
 .login .theme-btn{position:absolute;top:20px;inset-inline-start:20px}
 
 /* عناصر الموبايل في الوضع الفاتح */
 [data-theme="light"] .bottomnav{background:rgba(255,255,255,.98);border-top-color:var(--line)}
 [data-theme="light"] .bn-item{color:#6E6875}
 [data-theme="light"] .brand-mini{color:#151218;text-shadow:none}
+
+/* =========================================================
+   15) الإشعارات: الجرس + اللوحة
+   ========================================================= */
+.bell-btn{position:relative}
+
+/* اللوحة: على الديسكتوب بتبقى قايمة صغيرة تحت الجرس */
+.notif-panel{
+  position:fixed;z-index:120;width:380px;max-width:calc(100vw - 24px);
+  background:var(--surface);border:1px solid var(--line);border-radius:16px;
+  box-shadow:0 22px 48px rgba(0,0,0,.55);
+  overflow:hidden;display:flex;flex-direction:column;max-height:70dvh;
+}
+.notif-panel[hidden]{display:none}
+.notif-head{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:12px 14px;border-bottom:1px solid var(--line);
+}
+.notif-head strong{font-size:13.5px;font-weight:800;color:var(--text)}
+.notif-readall{
+  background:none;border:0;color:var(--violet);font-family:inherit;
+  font-size:11.5px;font-weight:700;cursor:pointer;padding:4px 2px;
+}
+.notif-readall:hover{text-decoration:underline}
+.notif-list{overflow-y:auto;overscroll-behavior:contain}
+.notif-item{
+  display:flex;align-items:flex-start;gap:10px;width:100%;text-align:start;
+  background:none;border:0;border-bottom:1px solid var(--line-soft);
+  padding:11px 14px;cursor:pointer;font-family:inherit;color:var(--text);
+}
+.notif-item:last-child{border-bottom:0}
+.notif-item:hover{background:var(--surface-2)}
+.notif-item.unread{background:rgba(183,17,251,.06)}
+.notif-body{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.notif-title{font-size:12.5px;font-weight:700;color:var(--text);line-height:1.5}
+.notif-where{font-size:11.5px;color:var(--text-2);line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.notif-meta{font-size:10.5px;color:var(--muted);line-height:1.6}
+.notif-ic{
+  width:26px;height:26px;border-radius:9px;flex:0 0 auto;
+  display:inline-flex;align-items:center;justify-content:center;
+  background:rgba(183,17,251,.12);color:var(--violet);margin-top:1px;
+}
+.notif-ic.n-accepted,.notif-ic.n-done{background:rgba(49,196,141,.14);color:#31C48D}
+.notif-ic.n-rejected,.notif-ic.n-cancelled{background:rgba(255,90,95,.14);color:#FF5A5F}
+.notif-ic.n-edited{background:rgba(233,180,76,.16);color:#E9B44C}
+.notif-dot{width:8px;height:8px;border-radius:50%;background:var(--violet);flex:0 0 auto;margin-top:6px}
+.notif-empty{padding:26px 14px;text-align:center;font-size:12.5px;color:var(--muted)}
+
+/* ملاحظة: لمعة الكارت موجودة فوق (.mcard.flash + @keyframes flashCard) وبنستخدمها من الإشعارات */
+
+/* على الموبايل: اللوحة شيت من تحت بعرض الشاشة */
+@media (max-width:1099px){
+  .notif-panel{
+    top:auto !important;left:0 !important;right:0 !important;bottom:0;
+    width:100%;max-width:none;border-radius:20px 20px 0 0;
+    max-height:78dvh;
+  }
+}
+
+/* الوضع الفاتح: نفس اللوحة بخلفية بيضا وظل أخف */
+[data-theme="light"] .notif-panel{box-shadow:0 18px 40px rgba(20,17,23,.18)}
+[data-theme="light"] .notif-item.unread{background:rgba(183,17,251,.07)}
+[data-theme="light"] .notif-ic{background:rgba(183,17,251,.10);color:#7A0FB0}
+[data-theme="light"] .notif-ic.n-accepted,[data-theme="light"] .notif-ic.n-done{background:rgba(49,196,141,.16);color:#0B7A56}
+[data-theme="light"] .notif-ic.n-rejected,[data-theme="light"] .notif-ic.n-cancelled{background:rgba(255,90,95,.14);color:#C02A2F}
+[data-theme="light"] .notif-ic.n-edited{background:rgba(233,180,76,.20);color:#8A5B00}
+[data-theme="light"] .notif-readall{color:#7A0FB0}
 
 /* ---------- تباين الوضع الفاتح: أي نص أبيض على خلفية فاتحة ---------- */
 [data-theme="light"] .tb-title{color:var(--text)}

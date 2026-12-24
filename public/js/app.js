@@ -27,10 +27,13 @@ const state = {
   },
   log: { items: [], total: 0, page: 1, pages: 1, pageSize: 10, counts: {}, months: [], members: [] },
   form: { client: '', phone: '', company: '', date: '', time: '', note: '', salesRep: '' },
-  reject: { id: null, reason: '', text: '' }
+  reject: { id: null, reason: '', text: '' },
+  // الإشعارات: القائمة + عدد اللي لسه مقروءش + هل اللوحة مفتوحة
+  notif: { items: [], unread: 0, open: false }
 };
 
 let calView = null;      // الشهر المعروض في التقويم
+let notifTimer = null;   // بيحدّث عدد الإشعارات كل دقيقة
 let toastTimer = null;
 let searchTimer = null;
 let waitTimer = null;    // بيحدّث حالة الحساب اللي مستني الموافقة
@@ -118,6 +121,122 @@ function ensureThemeButtons() {
   applyTheme(currentTheme());
 }
 
+/* ---------- الإشعارات (الجرس) ----------
+   العدد بيتقرا من السيرفر (مش من الحالة المحلية)، عشان يبقى صح
+   على أي جهاز. بنحدّث الشارة بس، من غير إعادة رسم الصفحة. */
+
+async function refreshNotifCount() {
+  if (!state.user) return;
+  try {
+    const res = await API.notifCount();
+    state.notif.unread = res.unread || 0;
+    updateBellBadges();
+    if (state.notif.open) renderNotifPanel();
+  } catch (e) {
+    // لو الشبكة وقعت مش بنزعّج المستخدم — هنجرّب تاني في الدورة الجاية
+  }
+}
+
+// بنفتح اللوحة: بنجيب القائمة الكاملة، وبعدها بنرسم
+async function openNotif() {
+  state.notif.open = true;
+  const panel = document.getElementById('notifPanel');
+  panel.hidden = false;
+
+  // مكان اللوحة على الديسكتوب: تحت زرار الجرس اللي اتضغط
+  // (بنستخدم left/right الفيزيائية مش inset-inline، عشان الاتجاه في RTL بيتعكس)
+  const btn = document.querySelector('.topbar [data-action="bell"]');
+  if (btn && window.innerWidth >= 1100) {
+    const r = btn.getBoundingClientRect();
+    const width = panel.offsetWidth || 380;
+    const left = Math.min(Math.max(12, Math.round(r.right - width)), window.innerWidth - width - 12);
+    panel.style.top = Math.round(r.bottom + 8) + 'px';
+    panel.style.left = left + 'px';
+    panel.style.right = 'auto';
+  } else {
+    panel.style.top = '';
+    panel.style.left = '';
+    panel.style.right = '';
+  }
+
+  try {
+    const res = await API.notifications(30);
+    state.notif.items = res.items || [];
+    state.notif.unread = res.unread || 0;
+  } catch (err) {
+    handleError(err);
+  }
+  renderNotifPanel();
+  updateBellBadges();
+}
+
+function closeNotif() {
+  state.notif.open = false;
+  const panel = document.getElementById('notifPanel');
+  if (panel) panel.hidden = true;
+}
+
+// فتح الإشعار: بنعلّمه مقروء، وبعدها بنروح للميتنج نفسه
+async function openNotifItem(id, meetingId) {
+  const item = (state.notif.items || []).find(n => n.id === Number(id));
+  closeNotif();
+
+  if (item && !item.read) {
+    item.read = true;
+    try {
+      const res = await API.notifRead([item.id]);
+      state.notif.unread = res.unread || 0;
+    } catch (e) {
+      // لو فشل التعليم، العدد هيتصحّح في التحديث الجاي
+    }
+    updateBellBadges();
+  }
+
+  const m = meetingId ? state.meetings.find(x => x.id === Number(meetingId)) : null;
+  if (m) {
+    const view = state.user.role === 'telesales' ? 'telesales' : 'sales';
+    if (state.ui.view !== view) { go(view); }
+    flashMeeting(m.id);
+  } else {
+    // الميتنج اتحذف أو مش متاح للمستخدم ده — بنفتح القايمة العادية
+    go(defaultView());
+    toast('الإشعار ده مش مرتبط بميتنج متاح');
+  }
+}
+
+// بنعلّم الميتنج بلون خفيف وننزل عليه، عشان المستخدم يشوفه على طول
+function flashMeeting(meetingId) {
+  setTimeout(() => {
+    const card = document.querySelector('.mcard[data-id="' + meetingId + '"]');
+    if (!card) return;
+    card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    card.classList.add('flash');
+    setTimeout(() => card.classList.remove('flash'), 2200);
+  }, 60);
+}
+
+async function readAllNotif() {
+  try {
+    await API.notifReadAll();
+    (state.notif.items || []).forEach(n => { n.read = true; });
+    state.notif.unread = 0;
+    renderNotifPanel();
+    updateBellBadges();
+  } catch (err) { handleError(err); }
+}
+
+// التحديث الدوري: كل دقيقة، وبس لو التاب مفتوح
+function startNotifPolling() {
+  stopNotifPolling();
+  notifTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') refreshNotifCount();
+  }, 60000);
+}
+
+function stopNotifPolling() {
+  if (notifTimer) { clearInterval(notifTimer); notifTimer = null; }
+}
+
 /* ---------- شاشات الدخول ---------- */
 
 function hideScreens() {
@@ -188,6 +307,8 @@ function stopWaiting() {
 function showLogin() {
   state.user = null;
   stopWaiting();
+  stopNotifPolling();            // مفيش مستخدم = مفيش تحديث إشعارات
+  closeNotif();
   document.getElementById('shell').classList.add('hidden');
   hideScreens();
   document.getElementById('screen-login').classList.remove('hidden');
@@ -257,6 +378,10 @@ async function refreshSession(silent) {
 
 async function doLogout() {
   try { await API.logout(); } catch (e) { /* حتى لو فشل، بنرجع لشاشة الدخول */ }
+  stopNotifPolling();
+  closeNotif();
+  state.notif = { items: [], unread: 0, open: false };
+  updateBellBadges();
   showLogin();
 }
 
@@ -274,6 +399,7 @@ async function enterApp(silent) {
   document.getElementById('globalSearch').value = '';
 
   await refreshAll();
+  startNotifPolling();
 
   // أول ما الأدمن يدخل وفيه طلبات انضمام، بنفتحله شاشة المستخدمين على طول
   const pending = state.user.role === 'admin'
@@ -445,6 +571,9 @@ async function refreshAll() {
   if (wantReps) state.salesReps = results[next++].reps || [];
 
   renderAll();
+
+  // عدد الإشعارات بيتحدّث في الخلفية — مش بيستنى قائمة الميتنجات
+  refreshNotifCount();
 }
 
 /* ---------- التنقل ---------- */
@@ -934,14 +1063,10 @@ function bindEvents() {
       case 'roster-release': releaseClaim(id); break;
       case 'user-toggle': toggleUser(id); break;
       case 'bell':
-        if (state.user.role === 'telesales') {
-          state.ui.logFilter = 'new';
-          state.ui.logPage = 1;
-          go('log');
-        } else {
-          go('sales');
-        }
+        if (state.notif.open) closeNotif(); else openNotif();
         break;
+      case 'notif-open': openNotifItem(Number(act.dataset.id), act.dataset.meeting); break;
+      case 'notif-read-all': readAllNotif(); break;
       case 'sales-filter': state.ui.salesFilter = act.dataset.value; renderSales(); break;
       case 'log-filter':
         state.ui.logFilter = act.dataset.value;
@@ -997,6 +1122,18 @@ function bindEvents() {
   // قفل الشيت لو ضغط برة
   document.getElementById('backdrop').addEventListener('click', e => {
     if (e.target.id === 'backdrop') closeReject();
+  });
+
+  // قفل لوحة الإشعارات لو المستخدم ضغط في أي حتة تانية
+  document.addEventListener('click', e => {
+    if (!state.notif.open) return;
+    if (e.target.closest('#notifPanel') || e.target.closest('[data-action="bell"]')) return;
+    closeNotif();
+  });
+
+  // لو رجع للتاب تاني، بنحدّث العدد على طول
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.user) refreshNotifCount();
   });
 
   // منتقي الوقت: أي تغيير بيحدّث الوقت على طول

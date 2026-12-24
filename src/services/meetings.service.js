@@ -4,6 +4,7 @@
    ========================================================= */
 const db = require('../db');
 const files = require('./files.service');
+const notifications = require('./notifications.service');
 const { HttpError } = require('../utils/http');
 const { saudiMobile, digits } = require('../utils/validate');
 
@@ -108,12 +109,14 @@ function historyStmt() {
 }
 
 function addHistory(meetingId, from, to, action, actor, reason) {
-  historyStmt().run(
+  // بنرجّع رقم سطر السجل: ده «رقم الحدث» اللي الإشعارات بتستخدمه في منع التكرار
+  const info = historyStmt().run(
     meetingId, from, to, action,
     (reason && reason.chip) || '',
     (reason && reason.text) || '',
     actor.id, actor.name, actor.role, now()
   );
+  return info.lastInsertRowid;   // رقم الحدث (مش كائن النتيجة)
 }
 
 /* ---------- قراءة ---------- */
@@ -170,7 +173,15 @@ const createMeeting = db.transaction((user, data) => {
     user.id, salesRepId, ts, ts
   );
 
-  addHistory(info.lastInsertRowid, null, 'new', 'create', user, null);
+  const eventId = addHistory(info.lastInsertRowid, null, 'new', 'create', user, null);
+
+  // إشعار السيلز المسؤول (أو كل السيلز لو الميتنج لسه من غير سيلز)
+  notifications.onCreated(
+    { id: info.lastInsertRowid, created_by: user.id, sales_rep_id: salesRepId,
+      client_name: data.client, company: data.company },
+    user, eventId
+  );
+
   return toApi(db.prepare(SELECT_BASE + ' WHERE m.id = ?').get(info.lastInsertRowid));
 });
 
@@ -202,7 +213,14 @@ function updateMeeting(user, id, data) {
   `).run(data.client, data.phone, data.company, data.date, data.time, data.note,
     checkSalesRep(data.salesRepId), ts, id);
 
-  addHistory(id, row.status, row.status, 'edit', user, null);
+  const eventId = addHistory(id, row.status, row.status, 'edit', user, null);
+
+  // لو الميتنج اتقبل خلاص، السيلز المسؤول لازم يعرف إن بياناته اتغيرت
+  if (row.status === 'accepted' || row.status === 'done') {
+    const after = db.prepare('SELECT * FROM meetings WHERE id = ?').get(id);
+    notifications.onEdited(after, user, eventId);
+  }
+
   return toApi(db.prepare(SELECT_BASE + ' WHERE m.id = ?').get(id));
 }
 
@@ -300,7 +318,8 @@ const acceptMeeting = db.transaction((user, id) => {
   `).run(user.id, ts, user.id, ts, user.id, ts, id);
 
   if (changed.changes !== 1) throw new HttpError(409, 'الميتنج اتغير من حد تاني، حدّث الصفحة وجرّب تاني');
-  addHistory(id, 'new', 'accepted', 'accept', user, null);
+  const eventId = addHistory(id, 'new', 'accepted', 'accept', user, null);
+  notifications.onDecision(db.prepare('SELECT * FROM meetings WHERE id = ?').get(id), user, eventId, 'accepted', null);
   return toApi(db.prepare(SELECT_BASE + ' WHERE m.id = ?').get(id));
 });
 
@@ -319,7 +338,8 @@ const rejectMeeting = db.transaction((user, id, reason) => {
   `).run(user.id, ts, reason.chip, reason.text, ts, id);
 
   if (changed.changes !== 1) throw new HttpError(409, 'الميتنج اتغير من حد تاني، حدّث الصفحة وجرّب تاني');
-  addHistory(id, 'new', 'rejected', 'reject', user, reason);
+  const eventId = addHistory(id, 'new', 'rejected', 'reject', user, reason);
+  notifications.onDecision(db.prepare('SELECT * FROM meetings WHERE id = ?').get(id), user, eventId, 'rejected', reason);
   return toApi(db.prepare(SELECT_BASE + ' WHERE m.id = ?').get(id));
 });
 
@@ -336,7 +356,8 @@ const markDone = db.transaction((user, id) => {
   `).run(user.id, ts, ts, id);
 
   if (changed.changes !== 1) throw new HttpError(409, 'الميتنج اتغير من حد تاني، حدّث الصفحة وجرّب تاني');
-  addHistory(id, 'accepted', 'done', 'done', user, null);
+  const eventId = addHistory(id, 'accepted', 'done', 'done', user, null);
+  notifications.onStatus(db.prepare('SELECT * FROM meetings WHERE id = ?').get(id), user, eventId, 'done');
   return toApi(db.prepare(SELECT_BASE + ' WHERE m.id = ?').get(id));
 });
 
@@ -358,7 +379,8 @@ const cancelMeeting = db.transaction((user, id) => {
      WHERE id = ?
   `).run(user.id, ts, ts, id);
 
-  addHistory(id, row.status, 'cancelled', 'cancel', user, null);
+  const eventId = addHistory(id, row.status, 'cancelled', 'cancel', user, null);
+  notifications.onStatus(db.prepare('SELECT * FROM meetings WHERE id = ?').get(id), user, eventId, 'cancelled');
   return toApi(db.prepare(SELECT_BASE + ' WHERE m.id = ?').get(id));
 });
 
