@@ -5,6 +5,7 @@
 const db = require('../db');
 const files = require('./files.service');
 const notifications = require('./notifications.service');
+const sheet = require('./sheet.service');
 const { HttpError } = require('../utils/http');
 const { saudiMobile, digits } = require('../utils/validate');
 
@@ -319,8 +320,13 @@ const acceptMeeting = db.transaction((user, id) => {
 
   if (changed.changes !== 1) throw new HttpError(409, 'الميتنج اتغير من حد تاني، حدّث الصفحة وجرّب تاني');
   const eventId = addHistory(id, 'new', 'accepted', 'accept', user, null);
-  notifications.onDecision(db.prepare('SELECT * FROM meetings WHERE id = ?').get(id), user, eventId, 'accepted', null);
-  return toApi(db.prepare(SELECT_BASE + ' WHERE m.id = ?').get(id));
+  const after = db.prepare(SELECT_BASE + ' WHERE m.id = ?').get(id);
+
+  // الشيت: أول ما الميتنج يتقبل، بنحفظ صف ببيانات العميل اللي اتقبلت
+  sheet.recordApproval(after, user);
+
+  notifications.onDecision(after, user, eventId, 'accepted', null);
+  return toApi(after);
 });
 
 // رفض: من «جديد» بس، ولازم سبب

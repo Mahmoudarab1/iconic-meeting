@@ -91,6 +91,10 @@ const API = {
   deleteFile: id => apiFetch('/api/files/' + id, { method: 'DELETE' }),
   setFollowup: (id, status) => apiFetch('/api/meetings/' + id + '/followup', { method: 'PATCH', body: { status } }),
 
+  /* --- الشيت (العملاء اللي اتقبلوا) --- */
+  sheet: filters => apiFetch('/api/sheet?' + qs(filters || {})),
+  sheetExportUrl: filters => '/api/sheet/export.csv?' + qs(filters || {}),
+
   /* --- الإشعارات (الجرس) --- */
   notifications: limit => apiFetch('/api/notifications' + (limit ? '?limit=' + limit : '')),
   notifCount: () => apiFetch('/api/notifications/count'),

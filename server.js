@@ -39,6 +39,15 @@ try {
   console.error('[أول تشغيل] فشل تجهيز قائمة الفريق:', err.message);
 }
 
+/* ---------- الشيت: تجهيز العملاء القدامى ----------
+   أي ميتنج اتقبل قبل ما جدول الشيت يتعمل بيتضاف مرة واحدة.
+   (الخطوة دي بعد ما قاعدة البيانات تخلص تحميل كامل، عشان مفيش require دائري) */
+try {
+  require('./src/services/sheet.service').backfill();
+} catch (err) {
+  console.error('[الشيت] فشل التجهيز: ' + err.message);
+}
+
 /* ---------- المسارات ---------- */
 app.get('/api/health', (req, res) => {
   const users = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
@@ -52,6 +61,7 @@ app.use('/api/files', require('./src/routes/files.routes'));
 app.use('/api/clients', require('./src/routes/clients.routes'));
 app.use('/api/log', require('./src/routes/log.routes'));
 app.use('/api/notifications', require('./src/routes/notifications.routes'));
+app.use('/api/sheet', require('./src/routes/sheet.routes'));
 app.use('/api/team', require('./src/routes/team.routes'));
 app.use('/api/users', require('./src/routes/avatars.routes'));   // صورة المستخدم (لكل الفريق)
 app.use('/api/users', require('./src/routes/users.routes'));

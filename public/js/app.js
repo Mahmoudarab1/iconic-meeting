@@ -23,9 +23,13 @@ const state = {
     logMember: 'all',
     logPage: 1,
     clientFilter: 'all',
+    sheetMonth: 'all',
+    sheetPage: 1,
     search: ''
   },
   log: { items: [], total: 0, page: 1, pages: 1, pageSize: 10, counts: {}, months: [], members: [] },
+  // الشيت: العملاء اللي اتقبلوا
+  sheet: { items: [], total: 0, allTotal: 0, page: 1, pages: 1, pageSize: 20, months: [] },
   form: { client: '', phone: '', company: '', date: '', time: '', note: '', salesRep: '' },
   reject: { id: null, reason: '', text: '' },
   // الإشعارات: القائمة + عدد اللي لسه مقروءش + هل اللوحة مفتوحة
@@ -434,6 +438,17 @@ async function loadLog() {
 }
 
 // بنجيب كل حاجة محتاجينها مرة واحدة، وبعدين نرسم
+// تحميل الشيت (العملاء اللي اتقبلوا) — بيتنادى بس لما تفتح الشاشة
+async function loadSheet() {
+  state.sheet = await API.sheet({
+    month: state.ui.sheetMonth,
+    q: state.ui.search,
+    page: state.ui.sheetPage,
+    pageSize: 20
+  });
+  state.ui.sheetPage = state.sheet.page;
+}
+
 // تحميل قائمة العملاء (مع الفلتر)
 async function loadClients() {
   const res = await API.clients(state.ui.clientFilter);
@@ -591,6 +606,10 @@ function go(view) {
   }
   if (view === 'clients') {
     loadClients().catch(handleError);
+    return;
+  }
+  if (view === 'sheet') {
+    loadSheet().then(renderAll).catch(handleError);
     return;
   }
   renderAll();
@@ -1051,6 +1070,15 @@ function bindEvents() {
       case 'file-upload': pickFile(Number(id)); break;
       case 'file-delete': removeFile(Number(id)); break;
       case 'followup': changeFollowup(Number(id), act.dataset.status); break;
+      case 'sheet-month':
+        state.ui.sheetMonth = act.dataset.value;
+        state.ui.sheetPage = 1;
+        loadSheet().then(renderAll).catch(handleError);
+        break;
+      case 'sheet-page':
+        state.ui.sheetPage = Number(act.dataset.value) || 1;
+        loadSheet().then(renderAll).catch(handleError);
+        break;
       case 'client-filter':
         state.ui.clientFilter = act.dataset.value;
         loadClients().catch(handleError);
@@ -1212,6 +1240,16 @@ function bindEvents() {
       state.ui[key] = ev.target.value;
       state.ui.logPage = 1;
       loadLog().then(renderAll).catch(handleError);
+    });
+  });
+
+  // تصدير الشيت
+  ['sheetExportBtn', 'sheetExportBtnM'].forEach(id => {
+    const b = document.getElementById(id);
+    if (!b) return;
+    b.addEventListener('click', () => {
+      window.location.href = API.sheetExportUrl({ month: state.ui.sheetMonth, q: state.ui.search });
+      toast('بيتم تصدير الشيت...');
     });
   });
 

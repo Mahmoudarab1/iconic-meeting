@@ -4,7 +4,7 @@
    (مفيش أي طلبات شبكة هنا — الطلبات في app.js)
    ========================================================= */
 
-const VIEWS = ['telesales', 'sales', 'new', 'log', 'clients', 'team', 'admin', 'settings'];
+const VIEWS = ['telesales', 'sales', 'new', 'log', 'clients', 'sheet', 'team', 'admin', 'settings'];
 
 /* ---------- قطع مشتركة ---------- */
 
@@ -435,7 +435,8 @@ function renderChrome() {
   // عنوان الصفحة في التوب بار (ديسكتوب)
   const TITLES = {
     sales: 'الاجتماعات الواردة', telesales: 'اجتماعاتي', new: 'ميتنج جديد',
-    log: 'السجل', clients: 'العملاء', team: 'الفريق', admin: 'المستخدمين', settings: 'الإعدادات'
+    log: 'السجل', clients: 'العملاء', sheet: 'الشيت', team: 'الفريق',
+    admin: 'المستخدمين', settings: 'الإعدادات'
   };
   const tbTitle = document.getElementById('tbTitle');
   if (tbTitle) tbTitle.textContent = TITLES[state.ui.view] || 'ICONIC';
@@ -467,6 +468,7 @@ function renderCurrentView() {
   if (state.ui.view === 'new') renderNewForm();
   if (state.ui.view === 'log') renderLog();
   if (state.ui.view === 'clients') renderClients();
+  if (state.ui.view === 'sheet') renderSheet();
   if (state.ui.view === 'team') renderTeam();
   if (state.ui.view === 'admin') renderAdmin();
   if (state.ui.view === 'settings') renderSettings();
@@ -699,6 +701,131 @@ function renderLog() {
     + '<span class="pages">' + pagerHTML(log.page, log.pages) + '</span>'
     + '</div>'
     : '<div class="empty" style="border:0"><strong>مفيش اجتماعات في الفلتر ده</strong>جرّب فلتر تاني أو امسح البحث.</div>';
+}
+
+/* ---------- الشيت: العملاء اللي اتقبلوا ----------
+   الصفوف دي بتتكتب لوحدها أول ما السيلز يقبل الميتنج،
+   وبنعرض هنا البيانات اللي اتقبلت + البريف اللي اتكتب بعدها. */
+
+// '2026-12' → «ديسمبر 2026»
+function monthLabel(ym) {
+  const parts = String(ym || '').split('-');
+  const idx = Number(parts[1]) - 1;
+  return (AR_MONTHS[idx] || ym) + ' ' + (parts[0] || '');
+}
+
+// ترقيم صفحات الشيت (مختلف عن ترقيم السجل)
+function sheetPagerHTML(page, pages) {
+  let out = '<button data-action="sheet-page" data-value="' + (page - 1) + '"' + (page === 1 ? ' disabled' : '') + '>›</button>';
+  for (let i = 1; i <= pages; i++) {
+    if (pages > 6 && i !== 1 && i !== pages && Math.abs(i - page) > 1) {
+      if (i === 2 || i === pages - 1) out += '<button disabled>…</button>';
+      continue;
+    }
+    out += '<button data-action="sheet-page" data-value="' + i + '"' + (i === page ? ' class="on"' : '') + '>' + i + '</button>';
+  }
+  out += '<button data-action="sheet-page" data-value="' + (page + 1) + '"' + (page === pages ? ' disabled' : '') + '>‹</button>';
+  return out;
+}
+
+// كارت العميل على الموبايل
+function sheetCardHTML(r) {
+  return '<article class="mcard sheet-card">'
+    + '<div class="mcard-head">'
+    + '<div>'
+    + '<h3>' + esc(r.company || r.client) + '</h3>'
+    + '<div class="meta">' + esc(r.client) + '<span class="sep">·</span>' + phoneHTML(r.phone) + '</div>'
+    + '<div class="meta"><bdi>' + dayLabel(r.date) + '</bdi><span class="sep">·</span>' + timeHTML(r.time) + '</div>'
+    + '<div class="meta">السيلز: ' + esc(r.salesRep || '—') + '</div>'
+    + '</div>'
+    + statusChip(r.status)
+    + '</div>'
+    + '<div class="sheet-meta">اتقبل ' + stampHTML(r.approvedAt)
+    + (r.approvedBy ? ' · ' + esc(r.approvedBy) : '')
+    + (r.loggedBy ? ' · سجّله ' + esc(r.loggedBy) : '')
+    + '</div>'
+    + (r.brief.sales
+      ? '<div class="sheet-brief-box"><b>بريف السيلز</b><p>' + esc(r.brief.sales) + '</p></div>'
+      : '')
+    + (r.brief.telesales
+      ? '<div class="sheet-brief-box tel"><b>بريف التيلي سيلز</b><p>' + esc(r.brief.telesales) + '</p></div>'
+      : '')
+    + '<div class="mfoot"><span>ملفات: ' + (r.files || 0) + '</span>'
+    + '<span>' + (FOLLOWUP_LABELS[r.followup] || '') + '</span></div>'
+    + '</article>';
+}
+
+// صف الجدول على الديسكتوب
+function sheetRowHTML(r) {
+  return '<tr>'
+    + '<td style="white-space:nowrap">' + stampHTML(r.approvedAt) + '</td>'
+    + '<td><b>' + esc(r.client) + '</b><div class="who-sub">' + phoneHTML(r.phone) + '</div></td>'
+    + '<td>' + esc(r.company || '—') + '</td>'
+    + '<td style="white-space:nowrap"><bdi>' + dayLabel(r.date) + '</bdi><div class="who-sub">' + timeHTML(r.time) + '</div></td>'
+    + '<td>' + esc(r.salesRep || '—') + '</td>'
+    + '<td>' + esc(r.loggedBy || '—') + '</td>'
+    + '<td class="sheet-brief">' + (r.brief.sales ? esc(r.brief.sales) : '<span style="color:var(--dim)">—</span>') + '</td>'
+    + '<td>' + statusChip(r.status) + '</td>'
+    + '</tr>';
+}
+
+function renderSheet() {
+  const d = state.sheet || { items: [], total: 0, allTotal: 0, page: 1, pages: 1, months: [] };
+  const sub = d.allTotal
+    ? d.allTotal + ' عميل متقبول · بيتسجلوا لوحدهم أول ما السيلز يقبل'
+    : 'لسه مفيش عملاء متقبلين';
+
+  const mSub = document.getElementById('sheetMSub');
+  if (mSub) mSub.textContent = sub;
+  const pSub = document.getElementById('sheetPageSub');
+  if (pSub) pSub.textContent = sub;
+
+  // فلتر الشهور
+  const box = document.getElementById('sheetMonths');
+  if (box) {
+    const cur = state.ui.sheetMonth || 'all';
+    const months = (d.months || []).map(m => [m.month, monthLabel(m.month) + ' (' + m.count + ')']);
+    box.innerHTML = [['all', 'الكل']].concat(months)
+      .map(pair => '<button class="fchip' + (cur === pair[0] ? ' on' : '') + '"'
+        + ' data-action="sheet-month" data-value="' + pair[0] + '">' + pair[1] + '</button>')
+      .join('');
+  }
+
+  const emptyMsg = '<div class="empty"><strong>مفيش عملاء في الشيت لسه</strong>'
+    + 'أول ما السيلز يقبل ميتنج، بيانات العميل بتنزل هنا لوحدها.</div>';
+
+  // موبايل
+  const listM = document.getElementById('sheetListM');
+  if (listM) {
+    listM.innerHTML = d.items.length
+      ? '<div class="cards">' + d.items.map(sheetCardHTML).join('') + '</div>'
+      : emptyMsg;
+  }
+
+  // ديسكتوب
+  const wrap = document.getElementById('sheetTableWrap');
+  if (wrap) {
+    wrap.innerHTML = d.items.length
+      ? '<table class="table"><thead><tr>'
+      + '<th>اتقبل</th><th>العميل</th><th>الشركة</th><th>الميتنج</th>'
+      + '<th>السيلز</th><th>سجّله</th><th>بريف السيلز</th><th>الحالة</th>'
+      + '</tr></thead><tbody>' + d.items.map(sheetRowHTML).join('') + '</tbody></table>'
+      + '<div class="pager">'
+      + '<span>عرض ' + ((d.page - 1) * d.pageSize + 1) + '-' + Math.min(d.page * d.pageSize, d.total)
+      + ' من ' + d.total + ' عميل</span>'
+      + '<span class="pages">' + sheetPagerHTML(d.page, d.pages) + '</span>'
+      + '</div>'
+      : '<div class="empty" style="border:0"><strong>مفيش عملاء في الشيت لسه</strong>'
+      + 'أول ما السيلز يقبل ميتنج، بيانات العميل بتنزل هنا لوحدها.</div>';
+  }
+
+  const pager = document.getElementById('sheetPager');
+  if (pager) {
+    pager.innerHTML = d.pages > 1
+      ? '<div class="pager m-only"><span>صفحة ' + d.page + ' من ' + d.pages + '</span>'
+      + '<span class="pages">' + sheetPagerHTML(d.page, d.pages) + '</span></div>'
+      : '';
+  }
 }
 
 /* ---------- شاشة الفريق ---------- */

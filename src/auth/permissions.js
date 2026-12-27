@@ -26,6 +26,9 @@ const PERMISSIONS = {
   'user:approve':    ['admin'],                // الموافقة على طلبات الانضمام
   'user:reject':     ['admin'],
 
+  // الشيت (كشف العملاء اللي اتقبلوا)
+  'sheet:view':      ['telesales', 'sales', 'admin'],  // كل واحد بيشوف اللي يخصه (والأدمن الكل)
+
   // الإشعارات
   'notif:view':      ['telesales', 'sales', 'admin'],  // جرس التنبيهات: كل واحد بيشوف إشعاراته هو
 

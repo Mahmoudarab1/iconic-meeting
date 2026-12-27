@@ -149,3 +149,26 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, read_at);
 CREATE INDEX IF NOT EXISTS idx_notif_meeting ON notifications(meeting_id);
+
+-- الشيت: العملاء اللي اتقبلوا
+-- كل صف بيتكتب أول ما السيلز يقبل الميتنج، وبيحفظ بيانات العميل
+-- اللي اتقبلت وقت الموافقة بالظبط (snapshot) + مين قبله وامتى.
+CREATE TABLE IF NOT EXISTS approved_clients (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  meeting_id       INTEGER NOT NULL UNIQUE REFERENCES meetings(id) ON DELETE CASCADE,
+  client_name      TEXT    NOT NULL,                                 -- اسم العميل وقت القبول
+  client_mobile    TEXT    NOT NULL,                                 -- موبايل العميل
+  company          TEXT    NOT NULL DEFAULT '',                      -- الشركة
+  meeting_date     TEXT    NOT NULL,                                 -- تاريخ الميتنج
+  meeting_time     TEXT    NOT NULL,                                 -- وقت الميتنج
+  note             TEXT    NOT NULL DEFAULT '',                      -- ملاحظة التسجيل
+  sales_rep_id     INTEGER,                                          -- السيلز المسؤول
+  sales_rep_name   TEXT    NOT NULL DEFAULT '',
+  created_by       INTEGER,                                          -- التيلي سيلز اللي سجّل
+  created_by_name  TEXT    NOT NULL DEFAULT '',
+  approved_by      INTEGER,                                          -- مين قبل الميتنج
+  approved_by_name TEXT    NOT NULL DEFAULT '',
+  approved_at      TEXT    NOT NULL,                                 -- وقت القبول
+  created_at       TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sheet_approved ON approved_clients(approved_at);
