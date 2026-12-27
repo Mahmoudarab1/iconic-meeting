@@ -922,6 +922,34 @@ textarea.input{height:auto;padding:12px 14px;line-height:1.7;resize:none}
 .sheet-brief{max-width:250px;font-size:11.5px;color:var(--text-2);line-height:1.6}
 .sheet-card .mfoot{justify-content:space-between}
 
+/* ---------- زرار واتساب في الشيت ---------- */
+/* بيظهر جنب موبايل العميل في صف الديسكتوب، وتحته في كارت الموبايل */
+.wa-btn{
+  display:inline-flex;align-items:center;gap:5px;
+  height:26px;padding:0 10px;border-radius:999px;
+  background:#25D366;color:#06331A;                /* أخضر واتساب بنص غامق — مقروء في الوضعين */
+  font-size:11.5px;font-weight:800;line-height:1;
+  text-decoration:none;white-space:nowrap;
+  border:1px solid rgba(0,0,0,.08);
+  transition:filter .15s ease,transform .12s ease;
+}
+.wa-btn:hover{filter:brightness(1.07)}
+.wa-btn:active{transform:scale(.97)}
+.wa-btn svg{flex:none}
+.wa-btn.sm{height:22px;padding:0 8px;font-size:10.5px;gap:4px}
+/* عمود واتساب في جدول الديسكتوب: عمود ضيق في آخر الصف، الزرار في نصه */
+.sheet-wa-cell{width:110px;text-align:center;padding-inline:6px}
+.sheet-wa-th{width:110px;text-align:center}
+.sheet-wa-cell .wa-btn{
+  height:30px;padding:0 13px;border-radius:10px;        /* مستطيل بحواف ناعمة — أشكل جوه جدول */
+  box-shadow:0 1px 2px rgba(0,0,0,.14);
+}
+/* على الموبايل الزرار أوضح وأكبر شوية للإصبع */
+.sheet-wa{display:flex;margin-top:10px}
+.sheet-card .wa-btn{height:34px;padding:0 16px;font-size:13px;gap:7px}
+.sheet-card .wa-btn svg{width:15px;height:15px}
+[data-theme="light"] .wa-btn{background:#1FBF5B;border-color:rgba(6,51,26,.14)}
+
 /* الوضع الفاتح */
 [data-theme="light"] .sheet-brief-box b{color:#7A0FB0}
 [data-theme="light"] .sheet-brief-box.tel b{color:#3A36B8}

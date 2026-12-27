@@ -750,6 +750,7 @@ function sheetCardHTML(r) {
     + (r.brief.telesales
       ? '<div class="sheet-brief-box tel"><b>بريف التيلي سيلز</b><p>' + esc(r.brief.telesales) + '</p></div>'
       : '')
+    + (waButtonHTML(r.phone) ? '<div class="sheet-wa">' + waButtonHTML(r.phone) + '</div>' : '')
     + '<div class="mfoot"><span>ملفات: ' + (r.files || 0) + '</span>'
     + '<span>' + (FOLLOWUP_LABELS[r.followup] || '') + '</span></div>'
     + '</article>';
@@ -766,6 +767,7 @@ function sheetRowHTML(r) {
     + '<td>' + esc(r.loggedBy || '—') + '</td>'
     + '<td class="sheet-brief">' + (r.brief.sales ? esc(r.brief.sales) : '<span style="color:var(--dim)">—</span>') + '</td>'
     + '<td>' + statusChip(r.status) + '</td>'
+    + '<td class="sheet-wa-cell">' + waButtonHTML(r.phone) + '</td>'
     + '</tr>';
 }
 
@@ -809,6 +811,7 @@ function renderSheet() {
       ? '<table class="table"><thead><tr>'
       + '<th>اتقبل</th><th>العميل</th><th>الشركة</th><th>الميتنج</th>'
       + '<th>السيلز</th><th>سجّله</th><th>بريف السيلز</th><th>الحالة</th>'
+      + '<th class="sheet-wa-th">واتساب</th>'
       + '</tr></thead><tbody>' + d.items.map(sheetRowHTML).join('') + '</tbody></table>'
       + '<div class="pager">'
       + '<span>عرض ' + ((d.page - 1) * d.pageSize + 1) + '-' + Math.min(d.page * d.pageSize, d.total)
