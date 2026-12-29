@@ -27,7 +27,9 @@ const SELECT_BASE = `
            WHERE h.meeting_id = m.id AND h.action = 'edit') AS edited_at,
          (SELECT h.actor_name FROM meeting_history h
            WHERE h.meeting_id = m.id AND h.action = 'edit'
-           ORDER BY h.id DESC LIMIT 1) AS edited_by_name
+           ORDER BY h.id DESC LIMIT 1) AS edited_by_name,
+         (SELECT COUNT(*) FROM meeting_history h
+           WHERE h.meeting_id = m.id AND h.action = 'edit') AS edits_count
   FROM meetings m
   JOIN users c      ON c.id = m.created_by
   LEFT JOIN users d ON d.id = m.decided_by
@@ -80,8 +82,10 @@ function toApi(row) {
         by: row.tel_brief_by ? { id: row.tel_brief_by, name: row.tel_brief_by_name || '' } : null
       }
     },
-    // آخر تعديل على الميتنج (لو اتعمل) — بيتعرض على الكارت
-    edited: row.edited_at ? { at: row.edited_at, by: row.edited_by_name || '' } : null,
+    // آخر تعديل على الميتنج (لو اتعمل) — بيتعرض على الكارت في سطر هادي
+    edited: row.edited_at
+      ? { at: row.edited_at, by: row.edited_by_name || '', count: row.edits_count || 1 }
+      : null,
     // حالة متابعة العميل (بتتغير من تبويب «العملاء»)
     followup: {
       status: row.followup_status || 'new',
@@ -191,18 +195,17 @@ function create(user, data) {
 }
 
 /* ---------- تعديل الميتنج ----------
-   اللي سجّله (أو الأدمن) يقدر يعدّل بياناته طالما لسه «جديد» ومحدش قرر فيه. */
+   اللي سجّله (أو الأدمن) يقدر يعدّل بياناته في أي وقت — حتى بعد ما الميتنج
+   يتقبل أو يخلص أو يتلغي. كل تعديل بيتسجل في meeting_history باسم صاحبه ووقته،
+   فمفيش حد يقدر يغيّر ميتنج من غير أثر. */
 function updateMeeting(user, id, data) {
   const row = db.prepare('SELECT * FROM meetings WHERE id = ?').get(id);
   if (!row) throw new HttpError(404, 'الميتنج مش موجود');
 
-  if (user.role !== 'admin') {
-    if (row.created_by !== user.id) throw new HttpError(403, 'الميتنج ده مش بتاعك');
-
-    // المقفول بس هو اللي ميتعدلش: «تم» و«ملغي»
-    if (row.status === 'done' || row.status === 'cancelled') {
-      throw new HttpError(422, 'الميتنج مقفول (تم أو ملغي)، مش ممكن يتعدل. كلم الأدمن.');
-    }
+  // الملكية: الأدمن يعدّل أي ميتنج، وغيره يعدّل اللي سجّله هو بس.
+  // مفيش قفل بالحالة — التيلي سيلز يعدّل في أي وقت (والتعديل بيتسجل في السجل).
+  if (user.role !== 'admin' && row.created_by !== user.id) {
+    throw new HttpError(403, 'الميتنج ده مش بتاعك');
   }
 
   const ts = now();

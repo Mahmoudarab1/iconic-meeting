@@ -19,6 +19,17 @@ function cleanText(value, max) {
   return max ? text.slice(0, max) : text;
 }
 
+/* نص طويل (بريف / ملاحظة) — بيسيب السطور الجديدة زي ما المستخدم كتبها،
+   وبينضف المسافات الزيادة بس. من غير حد أقصى إلا لو إحنا طالبينه. */
+function cleanMultiText(value, max) {
+  const text = String(value == null ? '' : value)
+    .replace(/\r\n?/g, '\n')      // توحيد نهاية السطر
+    .replace(/[ \t]+/g, ' ')        // مسافات زيادة في نفس السطر
+    .replace(/\n{3,}/g, '\n\n')    // سطور فاضية كتير ورا بعض
+    .trim();
+  return max ? text.slice(0, max) : text;
+}
+
 function bad(message, details) {
   throw new HttpError(422, message, details);
 }
@@ -103,7 +114,7 @@ function newMeeting(body) {
   const client = cleanText(body.client, 80);
   if (client.length < 2) bad('اكتب اسم العميل');
   const company = cleanText(body.company, 80);
-  const note = cleanText(body.note, 60);
+  const note = cleanMultiText(body.note);          // بريف العميل اللي التيلي سيلز بيكتبه — من غير حد أقصى
   return {
     client,
     phone: checkMobile(body.phone, 'موبايل العميل'),
@@ -157,6 +168,7 @@ module.exports = {
   REASONS,
   digits,
   cleanText,
+  cleanMultiText,
   saudiMobile,
   checkSalesRepId,
   newMeeting,

@@ -80,12 +80,11 @@ function cardHTML(m, mode) {
     foot = m.decidedBy
       ? '<span class="who">' + decisionText(m) + '</span>'
       : '<span class="who">بانتظار قرار السيلز</span>';
-    // التعديل: صاحب الميتنج في أي حالة ما عدا المقفولة (تم/ملغي)، والأدمن دايماً
-    const canEdit = isAdmin()
-      || (m.createdBy.id === state.user.id && m.status !== 'done' && m.status !== 'cancelled');
+    // التعديل: صاحب الميتنج في أي حالة (حتى بعد «تم» أو «ملغي»)، والأدمن دايماً
+    const canEdit = isAdmin() || m.createdBy.id === state.user.id;
     if (canEdit) {
       foot += '<button class="btn btn-xs" data-action="edit-meeting" data-id="' + m.id + '"'
-        + ' style="background:none;border:0;color:var(--edit-link);padding:0;height:auto">تعديل</button>';
+        + ' style="background:none;border:0;color:var(--edit-link);padding:0;height:auto">تعديل الميتنج</button>';
     }
     // الإلغاء متاح لصاحب الميتنج طالما لسه ماتقررش
     if (m.status === 'new' && m.createdBy.id === state.user.id) {
@@ -134,12 +133,7 @@ function cardHTML(m, mode) {
     + statusChip(m.status)
     + '</div>'
     + (m.note ? '<div class="note">' + esc(m.note) + '</div>' : '')
-    + (m.edited && m.edited.at && m.status !== 'new'
-      ? '<div class="edited-note">'
-        + '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20h4l10-10-4-4L4 16z"/></svg>'
-        + 'اتعدّل بعد القبول · ' + esc(m.edited.by || '') + ' · ' + stampHTML(m.edited.at)
-        + '</div>'
-      : '')
+    + editedNoteHTML(m)
     + briefHTML(m)
     + filesBlockHTML(m)
     + '<div class="mfoot">' + foot + '</div>'
@@ -201,11 +195,46 @@ function briefOwner(kind, m) {
   return u.id === m.createdBy.id;                    // التيلي سيلز اللي سجّله
 }
 
+/* ---------- اللوحات اللي بتتفتح وتتقفل ----------
+   البريف والملفات مش مفتوحين على الشاشة على طول: كل واحد بيتفتح بزرار،
+   وبيرجع يتقفل. الحالة متخزنة في state.ui.panels (مش محفوظة على السيرفر). */
+function panelKey(kind, m) { return kind + '-' + m.id; }
+function panelOpen(kind, m) {
+  return !!(state.ui.panels && state.ui.panels[panelKey(kind, m)]);
+}
+function togglePanel(kind, id) {
+  if (!state.ui.panels) state.ui.panels = {};
+  const key = kind + '-' + id;
+  state.ui.panels[key] = !state.ui.panels[key];
+  renderAll();
+}
+
+// أيقونات صغيرة مستخدمة في اللوحات
+const ICON_PENCIL = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20h4l10-10-4-4L4 16z"/></svg>';
+const ICON_PLUS = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>';
+const ICON_CHEV = '<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>';
+const ICON_PDF = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5z"/><path d="M14 3.5v5h5"/></svg>';
+
+/* سطر التعديل: «اتعدّل · مين · إمتى» — سطر واحد هادي، وآخر تعديل هو اللي بيظهر */
+function editedNoteHTML(m) {
+  if (!m.edited || !m.edited.at) return '';
+  const n = Number(m.edited.count || 1);
+  return '<div class="edited-note">'
+    + ICON_PENCIL
+    + '<span>اتعدّل · ' + esc(m.edited.by || '') + ' · ' + stampHTML(m.edited.at)
+    + (n === 2 ? ' · مرتين' : (n > 2 ? ' · <bdi>' + n + '</bdi> مرات' : ''))
+    + '</span></div>';
+}
+
+/* بريف واحد (سيلز أو تيلي سيلز):
+   - مفيش نص: زرار «اكتب البريف» بس.
+   - فيه نص: النص ظاهر (عشان يبان إن البريف موجود) + زرار «تعديل».
+   - مفتوح للكتابة: صندوق بيكبر مع الكتابة + حفظ / إلغاء. */
 function oneBriefHTML(m, kind) {
   const data = (m.briefs && m.briefs[kind]) || { text: '', at: null, by: null };
   const text = data.text || '';
   const owner = briefOwner(kind, m);
-  // البريف بيتفتح بعد ما الميتنج يتقبل
+  // البريف بيتكتب بعد ما الميتنج يتقبل (يعني بعد ما السيلز دخل الاجتماع)
   const open = m.status === 'accepted' || m.status === 'done';
   const editable = owner && open;
 
@@ -215,21 +244,39 @@ function oneBriefHTML(m, kind) {
   const meta = text && data.at
     ? '<span class="file-meta">' + esc((data.by && data.by.name) || '') + ' · ' + stampHTML(data.at) + '</span>'
     : '';
+  const isOpen = panelOpen('brief-' + kind, m);
+
+  // مقفول ومفيش نص → زرار واحد بيفتح الكتابة
+  if (!text && !isOpen) {
+    return '<div class="brief brief--' + kind + ' brief--idle">'
+      + '<button class="panel-open" data-action="toggle-brief" data-kind="' + kind + '" data-id="' + m.id + '">'
+      + ICON_PENCIL + 'اكتب ' + title
+      + '</button>'
+      + '</div>';
+  }
 
   let body = '';
-  if (editable) {
-    body = '<textarea class="input brief-input" id="brief-' + kind + '-' + m.id + '" rows="3" maxlength="2000"'
+  let headBtn = '';
+
+  if (isOpen) {
+    body = '<textarea class="input brief-input autogrow" id="brief-' + kind + '-' + m.id + '" rows="4"'
       + ' placeholder="اكتب اللي حصل في الاجتماع، طلب العميل، والخطوة الجاية">'
       + esc(text) + '</textarea>'
       + '<div class="brief-actions">'
       + '<button class="btn btn-primary btn-xs" data-action="save-brief" data-kind="' + kind + '" data-id="' + m.id + '">حفظ</button>'
+      + '<button class="btn btn-ghost btn-xs" data-action="toggle-brief" data-kind="' + kind + '" data-id="' + m.id + '">إلغاء</button>'
       + '</div>';
   } else {
     body = '<div class="brief-text">' + esc(text) + '</div>';
+    if (editable) {
+      headBtn = '<button class="panel-btn" data-action="toggle-brief" data-kind="' + kind + '" data-id="' + m.id + '">'
+        + ICON_PENCIL + 'تعديل</button>';
+    }
   }
 
-  return '<div class="brief brief--' + kind + '">'
-    + '<div class="brief-head"><span class="brief-title">' + title + '</span>' + meta + '</div>'
+  return '<div class="brief brief--' + kind + (isOpen ? ' brief--open' : '') + '">'
+    + '<div class="brief-head"><span class="brief-title">' + title + '</span>'
+    + '<span class="brief-side">' + meta + headBtn + '</span></div>'
     + body
     + '</div>';
 }
@@ -238,24 +285,38 @@ function briefHTML(m) {
   return oneBriefHTML(m, 'sales') + oneBriefHTML(m, 'telesales');
 }
 
-// بلوك الملفات: بوكس واضح بعنوان وعدد وزرار إرفاق
+/* بلوك الملفات:
+   - مفيش ملفات: سطر واحد فيه «إرفاق PDF» (ضغطة واحدة تفتح اختيار الملف).
+   - فيه ملفات: سطر مقفول مكتوب عليه العدد، بيفتح بقفلة واحدة على القايمة + زرار الإرفاق. */
 function filesBlockHTML(m) {
   if (!canSeeFiles(m)) return '';
   const list = m.files || [];
-  return '<div class="pdf-box">'
-    + '<div class="pdf-head">'
-    + '<span class="pdf-title">'
-    + '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5z"/><path d="M14 3.5v5h5"/></svg>'
-    + 'ملفات الـPDF'
-    + (list.length ? '<span class="pdf-count">' + list.length + '</span>' : '')
-    + '</span>'
-    + '<button class="btn btn-ghost btn-xs pdf-add" data-action="file-upload" data-id="' + m.id + '">'
-    + '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>'
-    + 'إرفاق PDF</button>'
-    + '</div>'
-    + (list.length
-      ? '<div class="pdf-list">' + list.map(fileRowHTML).join('') + '</div>'
-      : '<div class="pdf-empty">مفيش ملفات لسه — اضغط «إرفاق PDF» وارفع ملف العميل</div>')
+  const isOpen = panelOpen('files', m);
+  const uploadBtn = '<button class="btn btn-ghost btn-xs pdf-add" data-action="file-upload" data-id="' + m.id + '">'
+    + ICON_PLUS + 'إرفاق PDF</button>';
+
+  // مفيش ملفات → إرفاق على طول
+  if (!list.length) {
+    return '<div class="pdf-box pdf-box--idle">'
+      + '<div class="pdf-head">'
+      + '<span class="pdf-title">' + ICON_PDF + 'ملفات الـPDF</span>'
+      + uploadBtn
+      + '</div></div>';
+  }
+
+  const head = '<div class="pdf-head">'
+    + '<button class="panel-toggle" data-action="toggle-files" data-id="' + m.id + '" aria-expanded="' + isOpen + '">'
+    + ICON_PDF
+    + '<span class="pdf-title">ملفات الـPDF</span>'
+    + '<span class="pdf-count">' + list.length + '</span>'
+    + ICON_CHEV
+    + '</button>'
+    + (isOpen ? uploadBtn : '')
+    + '</div>';
+
+  return '<div class="pdf-box' + (isOpen ? ' pdf-box--open' : '') + '">'
+    + head
+    + (isOpen ? '<div class="pdf-list">' + list.map(fileRowHTML).join('') + '</div>' : '')
     + '</div>';
 }
 
@@ -477,6 +538,8 @@ function renderCurrentView() {
 function renderAll() {
   renderChrome();
   renderCurrentView();
+  // صناديق الكتابة اللي بتكبر لوحدها تتظبط بعد الرسم
+  document.querySelectorAll('textarea.autogrow').forEach(el => autoGrow(el));
   ensureThemeButtons();      // زرار الوضع (فاتح/غامق) في هيدر الموبايل
   ensureBellButtons();       // جرس الإشعارات في هيدر الموبايل
   renderNotifPanel();        // لو اللوحة مفتوحة، بنحدّث محتواها

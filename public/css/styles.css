@@ -284,6 +284,8 @@ textarea.input{height:auto;padding:12px 14px;line-height:1.7;resize:none}
 .note{
   margin-top:10px;background:var(--inset);border:1px solid var(--note-line);border-radius:10px;
   padding:9px 11px;font-size:12.5px;color:var(--text-2);line-height:1.65;
+  white-space:pre-wrap;                    /* الملاحظة الطويلة بتظهر بسطورها */
+  word-break:break-word;
 }
 /* سطر «اتعدّل بعد القبول» اللي بيظهر على الكارت بعد تعديل الميتنج */
 .edited-note{
@@ -746,6 +748,52 @@ textarea.input{height:auto;padding:12px 14px;line-height:1.7;resize:none}
 .brief-title{font-size:12px;font-weight:700;color:var(--text-2)}
 .brief .brief-input{margin-top:6px}
 .brief .brief-text{margin-top:6px;border:0;background:transparent;padding:0}
+
+/* ---------- لوحات البريف والملفات (بتتفتح بزرار وتتقفل) ---------- */
+/* بريف مقفول ومفيش نص: زرار واحد بعرض البلوك */
+.brief--idle{padding:0;border-style:dashed}
+.brief--idle .panel-open{width:100%;justify-content:flex-start}
+.panel-open{
+  display:flex;align-items:center;gap:7px;width:100%;
+  background:none;border:0;cursor:pointer;
+  padding:11px 12px;border-radius:12px;
+  font-family:inherit;font-size:12.5px;font-weight:700;color:var(--text-2);
+  text-align:start;
+}
+.panel-open:hover{background:var(--surface-2);color:var(--text)}
+.panel-open svg{opacity:.8;flex:none}
+
+/* زرار صغير جوه هيدر البريف (تعديل) */
+.brief-side{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.panel-btn{
+  display:inline-flex;align-items:center;gap:5px;
+  height:26px;padding:0 10px;border-radius:8px;
+  background:var(--surface-2);border:1px solid var(--line);color:var(--text-2);
+  font-family:inherit;font-size:11.5px;font-weight:700;cursor:pointer;
+}
+.panel-btn:hover{color:var(--text);border-color:var(--line-soft)}
+
+/* سطر الملفات: العنوان + العدد + سهم بيتقلب لما يتفتح */
+.panel-toggle{
+  display:flex;align-items:center;gap:7px;
+  background:none;border:0;padding:2px 0;cursor:pointer;
+  font-family:inherit;color:inherit;
+}
+.panel-toggle .pdf-title{margin:0}
+.panel-toggle .chev{margin-inline-start:2px;opacity:.7;transition:transform .16s ease}
+.panel-toggle[aria-expanded="true"] .chev{transform:rotate(180deg)}
+.panel-toggle:hover .pdf-title{color:var(--text)}
+.pdf-box--idle{padding:8px 12px}
+.pdf-box--open .pdf-list{margin-top:8px}
+.brief--open{border-color:var(--line-soft)}
+
+/* صندوق الكتابة اللي بيكبر مع المحتوى */
+textarea.autogrow{min-height:96px;resize:vertical;overflow:hidden}
+.brief .brief-input.autogrow{min-height:104px}
+
+/* سطر التعديل: هادي، سطر واحد */
+.edited-note span{min-width:0}
+
 
 /* فاصل بين المجموعات في قائمة العملاء */
 .group-divider{display:flex;align-items:center;gap:10px;margin:18px 0 10px;color:var(--muted);font-size:12px}

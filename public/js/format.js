@@ -150,3 +150,13 @@ function esc(s) {
   ));
 }
 function digitsOnly(s) { return String(s || '').replace(/\D/g, ''); }
+
+/* صندوق الكتابة بيكبر مع اللي المستخدم بيكتبه
+   (بدل ما يفضل صغير ويعمل سكرول جواه) */
+function autoGrow(el) {
+  if (!el) return;
+  el.style.height = 'auto';
+  const h = Math.min(el.scrollHeight + 2, 620);      // سقف بسيط عشان الصفحة ماتطولش أوي
+  el.style.height = h + 'px';
+  el.style.overflowY = el.scrollHeight > 620 ? 'auto' : 'hidden';
+}

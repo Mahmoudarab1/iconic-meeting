@@ -25,6 +25,7 @@ const state = {
     clientFilter: 'all',
     sheetMonth: 'all',
     sheetPage: 1,
+    panels: {},          // اللوحات المفتوحة دلوقتي (بريف / ملفات) — كل واحدة بمفتاح
     search: ''
   },
   log: { items: [], total: 0, page: 1, pages: 1, pageSize: 10, counts: {}, months: [], members: [] },
@@ -501,6 +502,8 @@ async function saveBrief(meetingId, kind) {
   if (!box) return;
   try {
     await API.saveBrief(meetingId, box.value, kind);
+    // بعد الحفظ نقفل اللوحة، فيرجع البريف يظهر كنص مقروء
+    if (state.ui.panels) delete state.ui.panels['brief-' + kind + '-' + meetingId];
     await refreshAll();
     renderAll();
     toast('اتحفظ البريف ✓');
@@ -1064,6 +1067,8 @@ function bindEvents() {
       case 'delete-meeting': deleteMeeting(id); break;
       case 'toggle-theme': toggleTheme(); break;
       case 'save-brief': saveBrief(Number(id), act.dataset.kind); break;
+      case 'toggle-brief': togglePanel('brief-' + act.dataset.kind, id); break;
+      case 'toggle-files': togglePanel('files', id); break;
       case 'edit-meeting': openEdit(Number(id)); break;
       case 'user-photo': pickUserPhoto(Number(id)); break;
       case 'toggle-admin': toggleAdmin(Number(id), act.dataset.role); break;
@@ -1159,6 +1164,11 @@ function bindEvents() {
     closeNotif();
   });
 
+  // أي صندوق كتابة عليه class="autogrow" بيكبر مع اللي بيتكتب فيه
+  document.addEventListener('input', e => {
+    if (e.target && e.target.classList && e.target.classList.contains('autogrow')) autoGrow(e.target);
+  });
+
   // لو رجع للتاب تاني، بنحدّث العدد على طول
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && state.user) refreshNotifCount();
@@ -1204,9 +1214,10 @@ function bindEvents() {
     if (d.length >= 9) e.target.value = fmtPhone(d);
   });
 
-  // عدّاد الملاحظة
+  // عدّاد الملاحظة + الصندوق بيكبر مع الكتابة
   document.getElementById('fNote').addEventListener('input', e => {
     document.getElementById('noteCount').textContent = e.target.value.length;
+    autoGrow(e.target);
   });
 
   // حفظ الميتنج
