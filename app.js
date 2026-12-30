@@ -12,6 +12,8 @@ const state = {
   team: [],            // إحصائيات الفريق
   users: [],           // المستخدمين (للأدمن)
   roster: [],          // قائمة الفريق المتوقع (أسماء لسه مسجّلتش دخول)
+  clients: [],         // العملاء اللي عندهم ملفات PDF
+  editId: null,        // الميتنج اللي بيتعدل دلوقتي (null = ميتنج جديد)
   salesReps: [],       // السيلز اللي يقدروا ياخدوا الميتنج (فورم ميتنج جديد)
   ui: {                // حالة الواجهة (مش محفوظة)
     view: 'telesales',
@@ -20,14 +22,25 @@ const state = {
     logMonth: 'all',
     logMember: 'all',
     logPage: 1,
+    clientFilter: 'all',
+    sheetMonth: 'all',
+    sheetPage: 1,
+    panels: {},          // اللوحات المفتوحة دلوقتي (بريف / ملفات) — كل واحدة بمفتاح
+    openCards: {},       // كروت الميتنجات المفتوحة (بيبان فيها البريف والملفات)
+    cardMenu: null,      // قايمة الأفعال الصغيرة المفتوحة: { id, top, left }
     search: ''
   },
   log: { items: [], total: 0, page: 1, pages: 1, pageSize: 10, counts: {}, months: [], members: [] },
+  // الشيت: العملاء اللي اتقبلوا
+  sheet: { items: [], total: 0, allTotal: 0, page: 1, pages: 1, pageSize: 20, months: [] },
   form: { client: '', phone: '', company: '', date: '', time: '', note: '', salesRep: '' },
-  reject: { id: null, reason: '', text: '' }
+  reject: { id: null, reason: '', text: '' },
+  // الإشعارات: القائمة + عدد اللي لسه مقروءش + هل اللوحة مفتوحة
+  notif: { items: [], unread: 0, open: false }
 };
 
 let calView = null;      // الشهر المعروض في التقويم
+let notifTimer = null;   // بيحدّث عدد الإشعارات كل دقيقة
 let toastTimer = null;
 let searchTimer = null;
 let waitTimer = null;    // بيحدّث حالة الحساب اللي مستني الموافقة
@@ -66,11 +79,231 @@ function defaultView() {
   return state.user && state.user.role === 'telesales' ? 'telesales' : 'sales';
 }
 
+/* ---------- وضع الشكل (فاتح / غامق) ---------- */
+const ICON_SUN = '<circle cx="12" cy="12" r="4.2"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>';
+const ICON_MOON = '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>';
+
+// نطبق الوضع على الصفحة + نظبط الزرار (أيقونة + اسم بالعربي)
+function applyTheme(theme) {
+  const light = theme === 'light';
+  document.documentElement.setAttribute('data-theme', light ? 'light' : 'dark');
+
+  document.querySelectorAll('[data-action="toggle-theme"]').forEach(btn => {
+    const label = light ? 'وضع غامق' : 'وضع فاتح';
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('title', label);
+    const svg = btn.querySelector('svg');
+    if (svg) svg.innerHTML = light ? ICON_MOON : ICON_SUN;
+  });
+}
+
+// الوضع الحالي من الصفحة
+function currentTheme() {
+  return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+}
+
+// التبديل: بيتحفظ على الجهاز فورًا، وعلى الحساب لو داخل
+async function toggleTheme() {
+  const next = currentTheme() === 'light' ? 'dark' : 'light';
+  applyTheme(next);
+
+  try { localStorage.setItem('iconic-theme', next); } catch (e) { /* مش مشكلة */ }
+
+  if (state.user) {
+    try { await API.setTheme(next); } catch (e) { /* الشكل اتغير محليًا على الأقل */ }
+  }
+}
+
+// زرار الشكل في هيدر الموبايل بتاع كل شاشة (مرة واحدة لكل شاشة)
+function ensureThemeButtons() {
+  document.querySelectorAll('.mhead, .login-inner').forEach(head => {
+    if (head.querySelector('[data-action="toggle-theme"]')) return;
+    const btn = document.createElement('button');
+    btn.className = 'theme-btn';
+    btn.setAttribute('data-action', 'toggle-theme');
+    btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">'
+      + (currentTheme() === 'light' ? ICON_MOON : ICON_SUN) + '</svg>';
+    head.appendChild(btn);
+  });
+  applyTheme(currentTheme());
+}
+
+/* ---------- الإشعارات (الجرس) ----------
+   العدد بيتقرا من السيرفر (مش من الحالة المحلية)، عشان يبقى صح
+   على أي جهاز. بنحدّث الشارة بس، من غير إعادة رسم الصفحة. */
+
+async function refreshNotifCount() {
+  if (!state.user) return;
+  try {
+    const res = await API.notifCount();
+    state.notif.unread = res.unread || 0;
+    updateBellBadges();
+    if (state.notif.open) renderNotifPanel();
+  } catch (e) {
+    // لو الشبكة وقعت مش بنزعّج المستخدم — هنجرّب تاني في الدورة الجاية
+  }
+}
+
+// بنفتح اللوحة: بنجيب القائمة الكاملة، وبعدها بنرسم
+async function openNotif() {
+  state.notif.open = true;
+  const panel = document.getElementById('notifPanel');
+  panel.hidden = false;
+
+  // مكان اللوحة على الديسكتوب: تحت زرار الجرس اللي اتضغط
+  // (بنستخدم left/right الفيزيائية مش inset-inline، عشان الاتجاه في RTL بيتعكس)
+  const btn = document.querySelector('.topbar [data-action="bell"]');
+  if (btn && window.innerWidth >= 1100) {
+    const r = btn.getBoundingClientRect();
+    const width = panel.offsetWidth || 380;
+    const left = Math.min(Math.max(12, Math.round(r.right - width)), window.innerWidth - width - 12);
+    panel.style.top = Math.round(r.bottom + 8) + 'px';
+    panel.style.left = left + 'px';
+    panel.style.right = 'auto';
+  } else {
+    panel.style.top = '';
+    panel.style.left = '';
+    panel.style.right = '';
+  }
+
+  try {
+    const res = await API.notifications(30);
+    state.notif.items = res.items || [];
+    state.notif.unread = res.unread || 0;
+  } catch (err) {
+    handleError(err);
+  }
+  renderNotifPanel();
+  updateBellBadges();
+}
+
+function closeNotif() {
+  state.notif.open = false;
+  const panel = document.getElementById('notifPanel');
+  if (panel) panel.hidden = true;
+}
+
+// فتح الإشعار: بنعلّمه مقروء، وبعدها بنروح للميتنج نفسه
+async function openNotifItem(id, meetingId) {
+  const item = (state.notif.items || []).find(n => n.id === Number(id));
+  closeNotif();
+
+  if (item && !item.read) {
+    item.read = true;
+    try {
+      const res = await API.notifRead([item.id]);
+      state.notif.unread = res.unread || 0;
+    } catch (e) {
+      // لو فشل التعليم، العدد هيتصحّح في التحديث الجاي
+    }
+    updateBellBadges();
+  }
+
+  const m = meetingId ? state.meetings.find(x => x.id === Number(meetingId)) : null;
+  if (m) {
+    const view = state.user.role === 'telesales' ? 'telesales' : 'sales';
+    if (state.ui.view !== view) { go(view); }
+    flashMeeting(m.id);
+  } else {
+    // الميتنج اتحذف أو مش متاح للمستخدم ده — بنفتح القايمة العادية
+    go(defaultView());
+    toast('الإشعار ده مش مرتبط بميتنج متاح');
+  }
+}
+
+// بنعلّم الميتنج بلون خفيف وننزل عليه، عشان المستخدم يشوفه على طول
+function flashMeeting(meetingId) {
+  setTimeout(() => {
+    const card = document.querySelector('.mcard[data-id="' + meetingId + '"]');
+    if (!card) return;
+    card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    card.classList.add('flash');
+    setTimeout(() => card.classList.remove('flash'), 2200);
+  }, 60);
+}
+
+async function readAllNotif() {
+  try {
+    await API.notifReadAll();
+    (state.notif.items || []).forEach(n => { n.read = true; });
+    state.notif.unread = 0;
+    renderNotifPanel();
+    updateBellBadges();
+  } catch (err) { handleError(err); }
+}
+
+// التحديث الدوري: كل دقيقة، وبس لو التاب مفتوح
+function startNotifPolling() {
+  stopNotifPolling();
+  notifTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') refreshNotifCount();
+  }, 60000);
+}
+
+function stopNotifPolling() {
+  if (notifTimer) { clearInterval(notifTimer); notifTimer = null; }
+}
+
 /* ---------- شاشات الدخول ---------- */
 
 function hideScreens() {
   document.getElementById('screen-login').classList.add('hidden');
   document.getElementById('screen-wait').classList.add('hidden');
+  document.getElementById('screen-profile').classList.add('hidden');
+}
+
+/* ---------- شاشة إكمال البيانات (أول دخول بس) ----------
+   الاسم إنجليزي على جزئين + اختيار الشغل، وبعدها الحساب بيروح لانتظار الموافقة. */
+let profileRole = '';
+
+function showProfile(user) {
+  state.user = null;
+  stopWaiting();
+  document.getElementById('shell').classList.add('hidden');
+  hideScreens();
+  document.getElementById('screen-profile').classList.remove('hidden');
+  ensureThemeButtons();
+
+  // لو جوجل باعت اسم، بنقسمه كبداية (المستخدم يقدر يعدله)
+  const parts = String(user.name || '').trim().split(/\s+/);
+  document.getElementById('pFirst').value = user.firstName || parts[0] || '';
+  document.getElementById('pLast').value = user.lastName || (parts.length > 1 ? parts.slice(1).join(' ') : '');
+  setErr('errFirst', '');
+  setErr('errLast', '');
+  setErr('errProfile', '');
+  selectRole(user.role === 'sales' ? 'sales' : 'telesales');
+}
+
+// اختيار الشغل: بيحدد الكارت المختار
+function selectRole(role) {
+  profileRole = role;
+  document.querySelectorAll('#rolePick .role-card').forEach(b => {
+    b.classList.toggle('on', b.dataset.role === role);
+  });
+}
+
+// إرسال البيانات
+async function saveProfile(e) {
+  if (e) e.preventDefault();
+  setErr('errFirst', '');
+  setErr('errLast', '');
+  setErr('errProfile', '');
+
+  const first = document.getElementById('pFirst').value.trim();
+  const last = document.getElementById('pLast').value.trim();
+
+  if (!first) return setErr('errFirst', 'الاسم الأول مطلوب');
+  if (!/^[A-Za-z][A-Za-z' -]{1,19}$/.test(first)) return setErr('errFirst', 'حروف إنجليزية بس');
+  if (!last) return setErr('errLast', 'اسم العائلة مطلوب');
+  if (!/^[A-Za-z][A-Za-z' -]{1,19}$/.test(last)) return setErr('errLast', 'حروف إنجليزية بس');
+  if (!profileRole) return setErr('errProfile', 'اختار تيلي سيلز أو سيلز');
+
+  try {
+    await API.completeProfile({ firstName: first, lastName: last, role: profileRole });
+    await refreshSession(true);       // بيرجع يعرض شاشة الانتظار
+  } catch (err) {
+    setErr('errProfile', (err && err.message) || 'حصل خطأ، جرّب تاني');
+  }
 }
 
 function stopWaiting() {
@@ -81,9 +314,12 @@ function stopWaiting() {
 function showLogin() {
   state.user = null;
   stopWaiting();
+  stopNotifPolling();            // مفيش مستخدم = مفيش تحديث إشعارات
+  closeNotif();
   document.getElementById('shell').classList.add('hidden');
   hideScreens();
   document.getElementById('screen-login').classList.remove('hidden');
+  ensureThemeButtons();          // زرار الوضع في شاشة الدخول
 }
 
 // شاشة الانتظار: مستني موافقة / مرفوض / موقوف
@@ -92,6 +328,7 @@ function showWait(user) {
   document.getElementById('shell').classList.add('hidden');
   hideScreens();
   document.getElementById('screen-wait').classList.remove('hidden');
+  ensureThemeButtons();
 
   const icon = document.getElementById('waitIcon');
   const title = document.getElementById('waitTitle');
@@ -127,10 +364,19 @@ async function refreshSession(silent) {
     const user = res.user;
 
     if (!user) { showLogin(); return; }
+    // لسه مكمّلش الاسم والدور؟ بنسأله الأول (مرة واحدة في العمر)
+    if (!user.profileDone && user.status !== 'rejected') { showProfile(user); return; }
     if (user.status !== 'approved' || !user.isActive) { showWait(user); return; }
 
     state.user = user;
     stopWaiting();
+
+    // وضع الشكل: الحساب هو المصدر (عشان يفضل معاه على أي جهاز)
+    if (user.theme) {
+      applyTheme(user.theme);
+      try { localStorage.setItem('iconic-theme', user.theme); } catch (e) { /* مش مشكلة */ }
+    }
+
     await enterApp(silent);
   } catch (err) {
     if (!silent) toast('مش قادر أوصل للسيرفر، جرّب تاني');
@@ -139,6 +385,10 @@ async function refreshSession(silent) {
 
 async function doLogout() {
   try { await API.logout(); } catch (e) { /* حتى لو فشل، بنرجع لشاشة الدخول */ }
+  stopNotifPolling();
+  closeNotif();
+  state.notif = { items: [], unread: 0, open: false };
+  updateBellBadges();
   showLogin();
 }
 
@@ -156,6 +406,7 @@ async function enterApp(silent) {
   document.getElementById('globalSearch').value = '';
 
   await refreshAll();
+  startNotifPolling();
 
   // أول ما الأدمن يدخل وفيه طلبات انضمام، بنفتحله شاشة المستخدمين على طول
   const pending = state.user.role === 'admin'
@@ -190,6 +441,147 @@ async function loadLog() {
 }
 
 // بنجيب كل حاجة محتاجينها مرة واحدة، وبعدين نرسم
+// تحميل الشيت (العملاء اللي اتقبلوا) — بيتنادى بس لما تفتح الشاشة
+async function loadSheet() {
+  state.sheet = await API.sheet({
+    month: state.ui.sheetMonth,
+    q: state.ui.search,
+    page: state.ui.sheetPage,
+    pageSize: 20
+  });
+  state.ui.sheetPage = state.sheet.page;
+}
+
+// تحميل قائمة العملاء (مع الفلتر)
+async function loadClients() {
+  const res = await API.clients(state.ui.clientFilter);
+  state.clients = res.items || [];
+  renderAll();
+}
+
+// فتح اختيار ملف PDF ورفعه على الميتنج
+function pickFile(meetingId) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'application/pdf,.pdf';
+
+  input.onchange = async function () {
+    const file = input.files && input.files[0];
+    if (!file) return;
+
+    // فحص سريع قبل الرفع (السيرفر بيفحص كمان)
+    if (!/\.pdf$/i.test(file.name)) { toast('الملفات المسموحة PDF بس'); return; }
+    if (file.size > 10 * 1024 * 1024) { toast('الملف أكبر من 10 ميجا'); return; }
+
+    try {
+      toast('بنرفع الملف...');
+      await API.uploadFile(meetingId, file);
+      await refreshAll();
+      if (state.ui.view === 'clients') await loadClients();
+      renderAll();
+      toast('اترفع الملف ✓');
+    } catch (err) { handleError(err); }
+  };
+
+  input.click();
+}
+
+// حذف ملف PDF
+async function removeFile(fileId) {
+  if (!window.confirm('تحذف الملف ده؟')) return;
+  try {
+    await API.deleteFile(fileId);
+    await refreshAll();
+    if (state.ui.view === 'clients') await loadClients();
+    renderAll();
+    toast('اتحذف الملف');
+  } catch (err) { handleError(err); }
+}
+
+// فتح وقفل تفاصيل الكارت (البريف والملفات)
+function toggleCard(meetingId) {
+  if (!state.ui.openCards) state.ui.openCards = {};
+  state.ui.openCards[meetingId] = !state.ui.openCards[meetingId];
+  state.ui.cardMenu = null;
+  renderAll();
+}
+
+// فتح قايمة الأفعال الصغيرة تحت الزرار بالظبط
+function openCardMenu(meetingId, btn) {
+  const r = btn.getBoundingClientRect();
+  const width = 176;
+  // نخليها جوه الشاشة مهما كان مكان الزرار
+  const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
+  state.ui.cardMenu = { id: meetingId, top: Math.round(r.bottom + 6), left: Math.round(left) };
+  renderAll();
+}
+
+function closeCardMenu() {
+  if (!state.ui.cardMenu) return;
+  state.ui.cardMenu = null;
+  renderAll();
+}
+
+// حفظ بريف العميل (السيلز بعد الاجتماع)
+async function saveBrief(meetingId, kind) {
+  const box = document.getElementById('brief-' + kind + '-' + meetingId);
+  if (!box) return;
+  try {
+    await API.saveBrief(meetingId, box.value, kind);
+    // بعد الحفظ نقفل اللوحة، فيرجع البريف يظهر كنص مقروء
+    if (state.ui.panels) delete state.ui.panels['brief-' + kind + '-' + meetingId];
+    await refreshAll();
+    renderAll();
+    toast('اتحفظ البريف ✓');
+  } catch (err) { handleError(err); }
+}
+
+// رفع صورة المستخدم (أدمن)
+function pickUserPhoto(userId) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/jpeg,image/png,image/webp';
+
+  input.onchange = async function () {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) { toast('الصورة أكبر من ٥ ميجا'); return; }
+
+    try {
+      toast('بنرفع الصورة...');
+      await API.uploadPhoto(userId, file);
+      await refreshAll();
+      if (state.user && state.user.id === userId) await refreshSession(true);
+      renderAll();
+      toast('اتحفظت الصورة ✓');
+    } catch (err) { handleError(err); }
+  };
+
+  input.click();
+}
+
+// تبديل صلاحية الأدمن (أكتر من أدمن مسموح)
+async function toggleAdmin(userId, currentRole) {
+  const makeAdmin = currentRole !== 'admin';
+  if (!window.confirm(makeAdmin ? 'تدّيه صلاحية أدمن كاملة؟' : 'تشيل صلاحية الأدمن من الحساب ده؟')) return;
+
+  try {
+    await API.updateUser(userId, { role: makeAdmin ? 'admin' : 'sales' });
+    await refreshAll();
+    renderAll();
+    toast(makeAdmin ? 'بقى أدمن ✓' : 'اتشالت صلاحية الأدمن');
+  } catch (err) { handleError(err); }
+}
+
+// تغيير حالة متابعة العميل
+async function changeFollowup(meetingId, status) {
+  try {
+    await API.setFollowup(meetingId, status);
+    await loadClients();
+    toast('اتحدثت المتابعة');
+  } catch (err) { handleError(err); }
+}
+
 async function refreshAll() {
   // قائمة السيلز محتاجها التيلي سيلز (فورم الميتنج) والأدمن (تصحيح السيلز بعدين)
   const wantUsers = state.user.role === 'admin';
@@ -223,6 +615,9 @@ async function refreshAll() {
   if (wantReps) state.salesReps = results[next++].reps || [];
 
   renderAll();
+
+  // عدد الإشعارات بيتحدّث في الخلفية — مش بيستنى قائمة الميتنجات
+  refreshNotifCount();
 }
 
 /* ---------- التنقل ---------- */
@@ -236,6 +631,14 @@ function go(view) {
 
   if (view === 'log') {
     loadLog().then(renderAll).catch(handleError);
+    return;
+  }
+  if (view === 'clients') {
+    loadClients().catch(handleError);
+    return;
+  }
+  if (view === 'sheet') {
+    loadSheet().then(renderAll).catch(handleError);
     return;
   }
   renderAll();
@@ -325,6 +728,7 @@ async function confirmReject() {
 /* ---------- شاشة ميتنج جديد ---------- */
 
 function openNewForm() {
+  state.editId = null;
   state.form = { client: '', phone: '', company: '', date: todayISO(), time: '', note: '', salesRep: '' };
   document.getElementById('fClient').value = '';
   document.getElementById('fPhone').value = '';
@@ -335,6 +739,30 @@ function openNewForm() {
   document.getElementById('dateBtn').classList.remove('invalid');
   document.getElementById('timeBtn').classList.remove('invalid');
   syncFormPickers();
+  go('new');
+}
+
+// تعديل ميتنج سجّله التيلي سيلز (طالما لسه جديد)
+function openEdit(id) {
+  const m = state.meetings.find(x => x.id === Number(id));
+  if (!m) return;
+
+  state.editId = m.id;
+  state.form = {
+    client: m.client || '',
+    phone: m.phone || '',
+    company: m.company || '',
+    date: m.date || '',
+    time: m.time || '',
+    note: m.note || '',
+    salesRep: m.salesRep ? String(m.salesRep.id) : ''
+  };
+
+  document.getElementById('fClient').value = state.form.client;
+  document.getElementById('fPhone').value = state.form.phone;
+  document.getElementById('fCompany').value = state.form.company;
+  document.getElementById('fNote').value = state.form.note;
+  ['errClient', 'errPhone2', 'errDate', 'errTime'].forEach(x => setErr(x, ''));
   go('new');
 }
 
@@ -362,6 +790,18 @@ function syncFormPickers() {
 }
 
 function renderNewForm() {
+  const editing = !!state.editId;
+  const t = document.getElementById('formTitle');
+  const tm = document.getElementById('formTitleM');
+  const sub = document.getElementById('formSub');
+  const btn = document.getElementById('formSubmit');
+  if (t) t.textContent = editing ? 'تعديل الميتنج' : 'ميتنج جديد';
+  if (tm) tm.textContent = editing ? 'تعديل الميتنج' : 'ميتنج جديد';
+  if (sub) sub.textContent = editing
+    ? 'عدّل بيانات الميتنج، والتعديل بيوصل للسيلز على طول'
+    : 'سجّل بيانات العميل والميعاد، وهيظهر للسيلز على طول';
+  if (btn) btn.textContent = editing ? 'حفظ التعديل' : 'حفظ الميتنج';
+
   syncFormPickers();
   renderSalesRepSelect();
 }
@@ -413,7 +853,7 @@ async function saveMeeting(e) {
   if (!ok) { toast('راجع البيانات الناقصة'); return; }
 
   try {
-    const res = await API.createMeeting({
+    const payload = {
       client: client,
       phone: phone,
       salesRepId: state.form.salesRep ? Number(state.form.salesRep) : null,
@@ -421,8 +861,14 @@ async function saveMeeting(e) {
       date: state.form.date,
       time: state.form.time,
       note: note
-    });
+    };
 
+    const wasEdit = !!state.editId;
+    const res = wasEdit
+      ? await API.updateMeeting(state.editId, payload)
+      : await API.createMeeting(payload);
+
+    state.editId = null;
     state.ui.view = 'telesales';
     await refreshAll();
 
@@ -435,7 +881,7 @@ async function saveMeeting(e) {
       }
     }, 80);
 
-    toast('تم حفظ الميتنج، هيوصل للسيلز على طول');
+    toast(wasEdit ? 'تم تعديل الميتنج' : 'تم حفظ الميتنج، هيوصل للسيلز على طول');
   } catch (err) {
     handleError(err);
   }
@@ -520,6 +966,57 @@ async function changeUserRole(id, role) {
   try {
     await API.updateUser(id, { role: role });
     toast('تم تغيير الدور');
+    await refreshAll();
+  } catch (err) { handleError(err); }
+}
+
+/* ---------- اسم المستخدم: بيغيّره هو بنفسه ---------- */
+
+function editMyName() {
+  state.ui.nameEdit = true;
+  renderSettings();
+}
+
+function cancelMyName() {
+  state.ui.nameEdit = false;
+  renderSettings();
+}
+
+async function saveMyName() {
+  const input = document.getElementById('myNameInput');
+  const name = ((input && input.value) || '').trim();
+  if (name.length < 3) { toast('اكتب اسمك بالكامل'); return; }
+  try {
+    const res = await API.setName(name);
+    state.user = Object.assign({}, state.user, { name: res.user.name });
+    state.ui.nameEdit = false;
+    await refreshAll();
+    toast('تم تغيير اسمك');
+  } catch (err) { handleError(err); }
+}
+
+/* ---------- تعديل بيانات مستخدم (أدمن) ---------- */
+
+function editUser(id) {
+  const u = (state.users || []).find(x => x.id === id);
+  if (!u) return;
+  state.ui.userEdit = { id: id, name: u.name, mobile: u.mobile || '' };
+  renderAdmin();
+}
+
+function cancelUserEdit() {
+  state.ui.userEdit = null;
+  renderAdmin();
+}
+
+async function saveUserEdit(id) {
+  const name = (((document.getElementById('editName') || {}).value) || '').trim();
+  const mobile = (((document.getElementById('editMobile') || {}).value) || '').trim();
+  if (name.length < 3) { toast('اكتب اسم المستخدم بالكامل'); return; }
+  try {
+    await API.updateUser(id, { name: name, mobile: mobile });
+    state.ui.userEdit = null;
+    toast('تم حفظ بيانات المستخدم');
     await refreshAll();
   } catch (err) { handleError(err); }
 }
@@ -639,12 +1136,44 @@ function bindEvents() {
     if (!act) return;
     const id = Number(act.dataset.id);
 
+    // أي فعل غير فتح القايمة نفسها بيقفلها
+    if (state.ui.cardMenu && act.dataset.action !== 'card-menu') {
+      state.ui.cardMenu = null;
+      document.getElementById('menuLayer').innerHTML = '';
+    }
+
     switch (act.dataset.action) {
       case 'accept': acceptMeeting(id); break;
       case 'reject': openReject(id); break;
       case 'done': markDone(id); break;
       case 'cancel': cancelMeeting(id); break;
       case 'delete-meeting': deleteMeeting(id); break;
+      case 'toggle-theme': toggleTheme(); break;
+      case 'save-brief': saveBrief(Number(id), act.dataset.kind); break;
+      case 'toggle-brief': togglePanel('brief-' + act.dataset.kind, id); break;
+      case 'toggle-files': togglePanel('files', id); break;
+      case 'toggle-card': toggleCard(id); break;
+      case 'card-menu': openCardMenu(id, act); break;
+      case 'card-menu-close': closeCardMenu(); break;
+      case 'edit-meeting': openEdit(Number(id)); break;
+      case 'user-photo': pickUserPhoto(Number(id)); break;
+      case 'toggle-admin': toggleAdmin(Number(id), act.dataset.role); break;
+      case 'file-upload': pickFile(Number(id)); break;
+      case 'file-delete': removeFile(Number(id)); break;
+      case 'followup': changeFollowup(Number(id), act.dataset.status); break;
+      case 'sheet-month':
+        state.ui.sheetMonth = act.dataset.value;
+        state.ui.sheetPage = 1;
+        loadSheet().then(renderAll).catch(handleError);
+        break;
+      case 'sheet-page':
+        state.ui.sheetPage = Number(act.dataset.value) || 1;
+        loadSheet().then(renderAll).catch(handleError);
+        break;
+      case 'client-filter':
+        state.ui.clientFilter = act.dataset.value;
+        loadClients().catch(handleError);
+        break;
       case 'logout': doLogout(); break;
       case 'user-approve': approveUser(id); break;
       case 'user-reject': rejectUser(id); break;
@@ -652,15 +1181,17 @@ function bindEvents() {
       case 'roster-remove': removeRoster(id); break;
       case 'roster-release': releaseClaim(id); break;
       case 'user-toggle': toggleUser(id); break;
+      case 'name-edit': editMyName(); break;
+      case 'name-cancel': cancelMyName(); break;
+      case 'name-save': saveMyName(); break;
+      case 'user-edit': editUser(id); break;
+      case 'user-edit-cancel': cancelUserEdit(); break;
+      case 'user-edit-save': saveUserEdit(id); break;
       case 'bell':
-        if (state.user.role === 'telesales') {
-          state.ui.logFilter = 'new';
-          state.ui.logPage = 1;
-          go('log');
-        } else {
-          go('sales');
-        }
+        if (state.notif.open) closeNotif(); else openNotif();
         break;
+      case 'notif-open': openNotifItem(Number(act.dataset.id), act.dataset.meeting); break;
+      case 'notif-read-all': readAllNotif(); break;
       case 'sales-filter': state.ui.salesFilter = act.dataset.value; renderSales(); break;
       case 'log-filter':
         state.ui.logFilter = act.dataset.value;
@@ -718,6 +1249,32 @@ function bindEvents() {
     if (e.target.id === 'backdrop') closeReject();
   });
 
+  // الضغط برة قايمة الأفعال يقفلها
+  document.addEventListener('click', e => {
+    if (!state.ui.cardMenu) return;
+    if (e.target.closest('.menu-pop') || e.target.closest('[data-action="card-menu"]')) return;
+    if (e.target.closest('.menu-backdrop')) return;          // ليها فعل خاص بيها
+    state.ui.cardMenu = null;
+    renderMenuLayer();
+  });
+
+  // قفل لوحة الإشعارات لو المستخدم ضغط في أي حتة تانية
+  document.addEventListener('click', e => {
+    if (!state.notif.open) return;
+    if (e.target.closest('#notifPanel') || e.target.closest('[data-action="bell"]')) return;
+    closeNotif();
+  });
+
+  // أي صندوق كتابة عليه class="autogrow" بيكبر مع اللي بيتكتب فيه
+  document.addEventListener('input', e => {
+    if (e.target && e.target.classList && e.target.classList.contains('autogrow')) autoGrow(e.target);
+  });
+
+  // لو رجع للتاب تاني، بنحدّث العدد على طول
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.user) refreshNotifCount();
+  });
+
   // منتقي الوقت: أي تغيير بيحدّث الوقت على طول
   document.getElementById('timePop').addEventListener('change', () => {
     if (document.getElementById('tpH')) readTimePop();
@@ -758,13 +1315,22 @@ function bindEvents() {
     if (d.length >= 9) e.target.value = fmtPhone(d);
   });
 
-  // عدّاد الملاحظة
+  // عدّاد الملاحظة + الصندوق بيكبر مع الكتابة
   document.getElementById('fNote').addEventListener('input', e => {
     document.getElementById('noteCount').textContent = e.target.value.length;
+    autoGrow(e.target);
   });
 
   // حفظ الميتنج
   document.getElementById('meetingForm').addEventListener('submit', saveMeeting);
+
+  // شاشة إكمال البيانات
+  document.getElementById('profileForm').addEventListener('submit', saveProfile);
+  document.getElementById('rolePick').addEventListener('click', e => {
+    const card = e.target.closest('.role-card');
+    if (card) selectRole(card.dataset.role);
+  });
+  document.getElementById('profileLogout').addEventListener('click', doLogout);
 
   // البحث (بيأثر على القوايم والسجل)
   document.getElementById('globalSearch').addEventListener('input', e => {
@@ -786,6 +1352,16 @@ function bindEvents() {
       state.ui[key] = ev.target.value;
       state.ui.logPage = 1;
       loadLog().then(renderAll).catch(handleError);
+    });
+  });
+
+  // تصدير الشيت
+  ['sheetExportBtn', 'sheetExportBtnM'].forEach(id => {
+    const b = document.getElementById(id);
+    if (!b) return;
+    b.addEventListener('click', () => {
+      window.location.href = API.sheetExportUrl({ month: state.ui.sheetMonth, q: state.ui.search });
+      toast('بيتم تصدير الشيت...');
     });
   });
 

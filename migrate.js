@@ -75,9 +75,144 @@ function addSalesRepColumn(db, dbPath) {
   return { migrated: true, backup: copy };
 }
 
+/* ---------- إضافة أعمدة ناقصة، عمود عمود ----------
+   القاعدة المهمة: بنفحص كل عمود لوحده ونضيف اللي ناقص بس.
+   لو فحصنا عمود واحد وسيبنا الباقي، أي قاعدة بيانات نص-مترقية
+   (زي اللي على السيرفر) هتفضل ناقصة للأبد والسيرفر بيقع.
+   الدالة آمنة تتشغل كل مرة: لو كل الأعمدة موجودة مش بتعمل حاجة. */
+function addMissingColumns(db, table, columns, label) {
+  if (!tableExists(db, table)) return false;
+
+  const cols = columnsOf(db, table);
+  const missing = columns.filter(c => !cols.includes(c.name));
+  if (!missing.length) return false;
+
+  missing.forEach(c => {
+    db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + c.name + ' ' + c.def);
+  });
+
+  console.log('[ترقية] ' + label + ': اتضاف ' + missing.map(c => c.name).join(', '));
+  return true;
+}
+
+// أعمدة الميتنجات (متابعة العميل + البريفين + الاسم)
+const MEETING_COLUMNS = [
+  { name: 'followup_status', def: "TEXT NOT NULL DEFAULT 'new'" },
+  { name: 'followup_at', def: 'TEXT' },
+  { name: 'followup_by', def: 'INTEGER REFERENCES users(id)' },
+  { name: 'brief', def: "TEXT NOT NULL DEFAULT ''" },
+  { name: 'brief_at', def: 'TEXT' },
+  { name: 'brief_by', def: 'INTEGER REFERENCES users(id)' },
+  { name: 'tel_brief', def: "TEXT NOT NULL DEFAULT ''" },
+  { name: 'tel_brief_at', def: 'TEXT' },
+  { name: 'tel_brief_by', def: 'INTEGER REFERENCES users(id)' }
+];
+
+// أعمدة المستخدمين (الاسم الإنجليزي + البروفايل + الصورة + الدور القديم)
+const USER_COLUMNS = [
+  { name: 'first_name', def: 'TEXT' },
+  { name: 'last_name', def: 'TEXT' },
+  { name: 'profile_done', def: 'INTEGER NOT NULL DEFAULT 0' },
+  { name: 'photo', def: 'TEXT' },
+  { name: 'prev_role', def: 'TEXT' },
+  { name: 'theme', def: 'TEXT' }
+];
+
+// كل الأعمدة اللي اتضافت في النسخ اللي فاتت — بتتأكد كلها في كل تشغيل
+function addAllColumns(db) {
+  const addedMeetings = addMissingColumns(db, 'meetings', MEETING_COLUMNS, 'أعمدة الميتنجات');
+
+  const hadProfile = tableExists(db, 'users')
+    && columnsOf(db, 'users').includes('profile_done');
+  const addedUsers = addMissingColumns(db, 'users', USER_COLUMNS, 'أعمدة المستخدمين');
+
+  // أول مرة عمود «البروفايل مكتمل» بيتضاف: كل الحسابات الموجودة بتتحسب مكتملة
+  // عشان محدش قديم يتسأل تاني عن الاسم والدور.
+  if (addedUsers && !hadProfile) {
+    db.exec('UPDATE users SET profile_done = 1');
+    console.log('[ترقية] كل الحسابات الحالية اتعلّمت «البروفايل مكتمل».');
+  }
+
+  return addedMeetings || addedUsers;
+}
+
+/* ---------- شبكة أمان: تأكيد إن كل عمود في schema.sql موجود في القاعدة ----------
+   بتشتغل بعد إنشاء الجداول. أي عمود جديد يتكتب في schema.sql بيتضاف هنا لوحده
+   على القواعد القديمة — فمستقبلًا مستحيل ننسى ترقية عمود.
+   مابنضيفش الأعمدة اللي عليها CHECK أو NOT NULL من غير DEFAULT،
+   لأن SQLite بيرفضها في ALTER TABLE (وبنسيبها للترقية اليدوية). */
+function parseSchemaTables(schemaSql) {
+  const tables = {};
+  const blocks = schemaSql.split(/CREATE TABLE IF NOT EXISTS/i).slice(1);
+
+  blocks.forEach(block => {
+    const nameMatch = block.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)/);
+    if (!nameMatch) return;
+    const name = nameMatch[1];
+
+    const open = block.indexOf('(');
+    // نهاية الجدول: أول ");" في أول سطر بعد الأقواس (مش آخرها في الملف كله)
+    const close = block.indexOf('\n);', open);
+    if (open === -1 || close === -1) return;
+
+    const body = block.slice(open + 1, close);
+    const cols = [];
+
+    body.split('\n').forEach(rawLine => {
+      const line = rawLine.replace(/--.*$/, '').trim().replace(/,$/, '').trim();
+      if (!line) return;
+      if (/^(PRIMARY|UNIQUE|CHECK|FOREIGN|CONSTRAINT)\b/i.test(line)) return;
+
+      const m = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s+(.+)$/);
+      if (!m) return;
+      cols.push({ name: m[1], def: m[2].trim() });
+    });
+
+    tables[name] = cols;
+  });
+
+  return tables;
+}
+
+// بتضيف أي عمود في schema.sql ناقص من القاعدة الموجودة
+function syncSchemaColumns(db, schemaSql) {
+  const tables = parseSchemaTables(schemaSql);
+  let changed = false;
+
+  Object.keys(tables).forEach(table => {
+    if (!tableExists(db, table)) return;
+
+    const existing = columnsOf(db, table);
+    tables[table].forEach(col => {
+      if (existing.includes(col.name)) return;
+
+      const unsafe = /CHECK/i.test(col.def)
+        || /PRIMARY KEY/i.test(col.def)
+        || (/NOT NULL/i.test(col.def) && !/DEFAULT/i.test(col.def));
+      if (unsafe) {
+        console.warn('[ترقية] عمود ' + table + '.' + col.name + ' محتاج ترقية يدوية.');
+        return;
+      }
+
+      try {
+        db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + col.name + ' ' + col.def);
+        console.log('[ترقية] شبكة الأمان: اتضاف ' + table + '.' + col.name);
+        changed = true;
+      } catch (err) {
+        console.warn('[ترقية] مش قادرين نضيف ' + table + '.' + col.name + ': ' + err.message);
+      }
+    });
+  });
+
+  return changed;
+}
+
 function migrate(db, dbPath) {
   // ٠) عمود السيلز المسؤول (لأي قاعدة بيانات اشتغلت قبل التعديل ده)
   const column = addSalesRepColumn(db, dbPath);
+
+  // ٠-ب) كل الأعمدة اللي اتضافت في النسخ اللي فاتت (بتتأكد عمود عمود)
+  addAllColumns(db);
 
   if (!tableExists(db, 'users')) return { migrated: column.migrated };
 
@@ -138,3 +273,4 @@ function migrate(db, dbPath) {
 }
 
 module.exports = migrate;
+module.exports.syncSchemaColumns = syncSchemaColumns;

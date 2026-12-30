@@ -13,12 +13,24 @@ const PERMISSIONS = {
   'meeting:done':    ['sales', 'admin'],       // تعليمه «تم»
   'meeting:delete':  ['admin'],                // حذف ميتنج (الأدمن بس، ومفيش حد تاني خالص)
   'meeting:assign':  ['admin'],                // تصحيح «السيلز اللي هيدخل الميتنج» بعد التسجيل
+  'meeting:brief':   ['telesales', 'sales', 'admin'],  // البريفين: التيلي سيلز بريفه والسيلز بريفه
+
+  // ملفات العملاء (PDF) والمتابعة
+  'file:upload':     ['telesales', 'sales', 'admin'],  // رفع PDF على ميتنج (بعد فحص إنه ميتنجه)
+  'file:download':   ['telesales', 'sales', 'admin'],  // تنزيل الملفات (بعد نفس الفحص)
+  'client:followup': ['telesales', 'sales', 'admin'],  // تغيير حالة متابعة العميل
 
   // المستخدمين
   'user:viewAll':    ['admin'],
   'user:manage':     ['admin'],                // إضافة أسماء، تغيير دور، إيقاف
   'user:approve':    ['admin'],                // الموافقة على طلبات الانضمام
   'user:reject':     ['admin'],
+
+  // الشيت (كشف العملاء اللي اتقبلوا)
+  'sheet:view':      ['telesales', 'sales', 'admin'],  // كل واحد بيشوف اللي يخصه (والأدمن الكل)
+
+  // الإشعارات
+  'notif:view':      ['telesales', 'sales', 'admin'],  // جرس التنبيهات: كل واحد بيشوف إشعاراته هو
 
   // السجل والفريق
   'log:viewAll':     ['sales', 'admin'],       // التيلي سيلز بيشوف ميتنجاته هو بس

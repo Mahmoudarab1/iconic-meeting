@@ -19,6 +19,17 @@ function cleanText(value, max) {
   return max ? text.slice(0, max) : text;
 }
 
+/* نص طويل (بريف / ملاحظة) — بيسيب السطور الجديدة زي ما المستخدم كتبها،
+   وبينضف المسافات الزيادة بس. من غير حد أقصى إلا لو إحنا طالبينه. */
+function cleanMultiText(value, max) {
+  const text = String(value == null ? '' : value)
+    .replace(/\r\n?/g, '\n')      // توحيد نهاية السطر
+    .replace(/[ \t]+/g, ' ')        // مسافات زيادة في نفس السطر
+    .replace(/\n{3,}/g, '\n\n')    // سطور فاضية كتير ورا بعض
+    .trim();
+  return max ? text.slice(0, max) : text;
+}
+
 function bad(message, details) {
   throw new HttpError(422, message, details);
 }
@@ -55,6 +66,28 @@ function checkSalesRepId(value) {
   return id;
 }
 
+/* ---------- اسم إنجليزي (حروف إنجليزية بس) ----------
+   بنقبل المسافة والشرطة عشان أسماء زي «Abd Al-Rahman». */
+function englishName(value, label) {
+  const name = cleanText(value, 24);
+  if (!name) bad(label + ' مطلوب');
+  if (!/^[A-Za-z][A-Za-z' -]{1,19}$/.test(name)) bad(label + ' لازم يكون حروف إنجليزية بس');
+  // أول حرف كابيتال عشان الشكل يبقى مرتب
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+// شاشة التسجيل: اسم أول + عائلة + الدور (تيلي سيلز أو سيلز)
+function profile(body) {
+  const role = cleanText(body.role, 20);
+  if (role !== 'telesales' && role !== 'sales') bad('اختار تيلي سيلز أو سيلز');
+
+  return {
+    firstName: englishName(body.firstName, 'الاسم الأول'),
+    lastName: englishName(body.lastName, 'اسم العائلة'),
+    role
+  };
+}
+
 // تاريخ YYYY-MM-DD حقيقي
 function checkDate(value) {
   const date = String(value || '').trim();
@@ -81,7 +114,7 @@ function newMeeting(body) {
   const client = cleanText(body.client, 80);
   if (client.length < 2) bad('اكتب اسم العميل');
   const company = cleanText(body.company, 80);
-  const note = cleanText(body.note, 60);
+  const note = cleanMultiText(body.note);          // بريف العميل اللي التيلي سيلز بيكتبه — من غير حد أقصى
   return {
     client,
     phone: checkMobile(body.phone, 'موبايل العميل'),
@@ -108,7 +141,7 @@ function rosterEntry(body) {
   if (name.length < 2) bad('اكتب اسم الشخص');
   const role = cleanText(body.role, 20);
   if (!ROLES.includes(role)) bad('الدور غير صحيح');
-  if (role === 'admin') bad('الأدمن بيتحدد من إعدادات النظام، مش من القائمة');
+  // الأدمن يقدر يضيف أدمن تاني من الفورم (الأدمن الأساسي لسه من ADMIN_EMAIL)
   return { name, role };
 }
 
@@ -120,6 +153,13 @@ function userUpdate(body) {
     if (name.length < 3) bad('اكتب اسم المستخدم بالكامل');
     out.name = name;
   }
+  // الموبايل: أرقام بس (اختياري — فاضي معناه مسحه)
+  if (body.mobile !== undefined) {
+    const d = digits(body.mobile);
+    if (!d) out.mobile = null;
+    else if (d.length < 8 || d.length > 15) bad('رقم الموبايل مش صحيح');
+    else out.mobile = d;
+  }
   if (body.role !== undefined) {
     const role = cleanText(body.role, 20);
     if (!ROLES.includes(role)) bad('الدور غير صحيح');
@@ -130,15 +170,28 @@ function userUpdate(body) {
   return out;
 }
 
+/* ---------- اسم المستخدم اللي بيظهر في النظام ----------
+   اللي بيسجّل بيقدر يغيّر الاسم اللي جاي من جوجل لاسمه الحقيقي.
+   عربي أو إنجليزي، ٣ حروف على الأقل و٦٠ كحد أقصى. */
+function displayName(value) {
+  const name = cleanText(value, 60);
+  if (name.length < 3) bad('اكتب اسمك بالكامل (٣ حروف على الأقل)');
+  if (!/[\u0600-\u06FFA-Za-z]/.test(name)) bad('الاسم لازم يكون فيه حروف');
+  return name;
+}
+
 module.exports = {
   ROLES,
   REASONS,
   digits,
   cleanText,
+  cleanMultiText,
   saudiMobile,
   checkSalesRepId,
   newMeeting,
+  profile,
   rejection,
   rosterEntry,
-  userUpdate
+  userUpdate,
+  displayName
 };

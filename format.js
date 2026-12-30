@@ -100,6 +100,42 @@ function fmtPhone(p) {
   if (d.length === 11) return d.slice(0, 4) + ' ' + d.slice(4, 7) + ' ' + d.slice(7);
   return d;
 }
+/* ---------- واتساب ---------- */
+/* رقم واتساب بالصيغة الدولية اللي wa.me بيقبلها (من غير + ومن غير مسافات).
+   الأرقام عندنا بتتخزن 9665xxxxxxxx أصلًا (src/utils/validate.js)،
+   ولو وصلنا رقم قديم مكتوب 05xxxxxxxx أو 5xxxxxxxx بنحوّله هنا.
+   بيرجع null لو الرقم مش سعودي ومش مكتوب دولي — ساعتها منعرضش الزرار
+   أحسن ما نفتح محادثة على رقم غلط. */
+function waNumber(p) {
+  const saudi = saudiMobile(p);                       // 05xxxxxxxx / 5xxxxxxxx / 9665… → 9665xxxxxxxx
+  if (saudi) return saudi;
+
+  const d = digitsOnly(p);
+  if (!d) return null;
+  if (d.startsWith('00')) return d.slice(2);          // 00966… → 966…
+  if (d.length >= 11 && d.length <= 15 && d[0] !== '0') return d;   // رقم دولي جاهز زي 2010…
+  return null;                                        // رقم محلي مش سعودي — مش عارفين كود البلد
+}
+
+/* لينك المحادثة نفسه */
+function waLink(p) {
+  const n = waNumber(p);
+  return n ? 'https://wa.me/' + n : null;
+}
+
+/* أيقونة واتساب (SVG inline — مش محتاجين أي ملف أو خط خارجي) */
+const WA_ICON = '<svg width="13" height="13" viewBox="0 0 448 512" fill="currentColor" aria-hidden="true">'
+  + '<path d="M380.9 97.1C339 55.1 283.2 32 223.9 32c-122.4 0-222 99.6-222 222 0 39.1 10.2 77.3 29.6 111L0 480l117.7-30.9c32.4 17.7 68.9 27 106.1 27h.1c122.3 0 224.1-99.6 224.1-222 0-59.3-25.2-115-67.1-157zm-157 341.6c-33.2 0-65.7-8.9-94-25.7l-6.7-4-69.8 18.3L72 359.2l-4.4-7c-18.5-29.4-28.2-63.3-28.2-98.2 0-101.7 82.8-184.5 184.6-184.5 49.3 0 95.6 19.2 130.4 54.1 34.8 34.9 56.2 81.2 56.1 130.5 0 101.8-84.9 184.6-186.6 184.6zm101.2-138.2c-5.5-2.8-32.8-16.2-37.9-18-5.1-1.9-8.8-2.8-12.5 2.8-3.7 5.6-14.3 18-17.6 21.8-3.2 3.7-6.5 4.2-12 1.4-32.6-16.3-54-29.1-75.5-66-5.7-9.8 5.7-9.1 16.3-30.3 1.8-3.7.9-6.9-.5-9.7-1.4-2.8-12.5-30.1-17.1-41.2-4.5-10.8-9.1-9.3-12.5-9.5-3.2-.2-6.9-.2-10.6-.2-3.7 0-9.7 1.4-14.8 6.9-5.1 5.6-19.4 19-19.4 46.3 0 27.3 19.9 53.7 22.6 57.4 2.8 3.7 39.1 59.7 94.8 83.8 35.2 15.2 49 16.5 66.6 13.9 10.7-1.6 32.8-13.4 37.4-26.4 4.6-13 4.6-24.1 3.2-26.4-1.3-2.5-5-3.9-10.5-6.6z"/></svg>';
+
+/* زرار واتساب جاهز — لو الرقم مش سليم بيرجع نص فاضي (مفيش زرار) */
+function waButtonHTML(phone, cls) {
+  const href = waLink(phone);
+  if (!href) return '';
+  return '<a class="wa-btn' + (cls ? ' ' + cls : '') + '" href="' + href + '"'
+    + ' target="_blank" rel="noopener noreferrer" title="افتح محادثة واتساب مع العميل">'
+    + WA_ICON + '<span>واتساب</span></a>';
+}
+
 function phoneHTML(p) {
   return '<bdi dir="ltr">' + esc(fmtPhone(p)) + '</bdi>';
 }
@@ -114,3 +150,13 @@ function esc(s) {
   ));
 }
 function digitsOnly(s) { return String(s || '').replace(/\D/g, ''); }
+
+/* صندوق الكتابة بيكبر مع اللي المستخدم بيكتبه
+   (بدل ما يفضل صغير ويعمل سكرول جواه) */
+function autoGrow(el) {
+  if (!el) return;
+  el.style.height = 'auto';
+  const h = Math.min(el.scrollHeight + 2, 620);      // سقف بسيط عشان الصفحة ماتطولش أوي
+  el.style.height = h + 'px';
+  el.style.overflowY = el.scrollHeight > 620 ? 'auto' : 'hidden';
+}
